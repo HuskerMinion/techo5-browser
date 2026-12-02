@@ -8,8 +8,8 @@ It needs TECHO5 v1.6.59 (Spot v1.4.59) or later: the add-on API's panel handoff 
 an add-on the whole screen, its touches and a sound socket, and takes them back at once.
 
 Tested on every Echo Show TECHO5 runs on (Show 5 1st and 2nd gen, Show 8 1st and 2nd gen) and the
-Echo Spot. YouTube plays smoothly on all of them. The Echo Dots have no screen, so it
-isn't offered there.
+Echo Spot. YouTube plays smoothly on all of them. The Echo Dots have no screen, so it isn't offered
+there.
 
 ## Install
 
@@ -38,10 +38,12 @@ Getting back to TECHO5 always works:
 
 An alarm, a call or anything TECHO5 has to show takes the screen back too.
 
-In a page, swipe right from the left edge to go back (YouTube's own Back in its TV app). YouTube's TV
-app is made for a remote, so there a swipe moves between rows and videos (as its arrow keys would) and
-a tap chooses. Sound goes
-through TECHO5, so the device's volume and quiet hours apply.
+In a page, swipe right from the left edge to go back (YouTube's own Back in its TV app).
+
+YouTube's TV app is made for a remote, so there a swipe moves between rows and videos (as its arrow
+keys would) and a tap chooses.
+
+Sound goes through TECHO5, so the device's volume and quiet hours apply.
 
 ## Home Assistant and voice
 

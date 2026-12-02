@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Page drives the browser's one page (the --app window): what it shows, going back, keys.
@@ -118,16 +119,41 @@ func (p *Page) Back(ctx context.Context) error {
 	return p.call(ctx, "Runtime.evaluate", map[string]any{"expression": "history.back()"}, nil)
 }
 
-// Key presses and lets go of one key, as a keyboard or a TV remote would.
+// Key presses and lets go of one key, as a keyboard or a TV remote would. A key that went down is
+// let go of even when ctx ends in between, so the page never holds it down.
 func (p *Page) Key(ctx context.Context, key string, code int) error {
-	for _, typ := range []string{"rawKeyDown", "keyUp"} {
-		ev := map[string]any{"type": typ, "key": key, "code": key, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code}
-		if err := p.call(ctx, "Input.dispatchKeyEvent", ev, nil); err != nil {
-			return err
-		}
+	ev := func(typ string) map[string]any {
+		return map[string]any{"type": typ, "key": key, "code": key, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code}
+	}
+	if err := p.call(ctx, "Input.dispatchKeyEvent", ev("rawKeyDown"), nil); err != nil {
+		return err
+	}
+	if err := p.call(ctx, "Input.dispatchKeyEvent", ev("keyUp"), nil); err != nil {
+		up, cancel := context.WithTimeout(context.Background(), cleanupWait)
+		defer cancel()
+		p.call(up, "Input.dispatchKeyEvent", ev("keyUp"), nil)
+		return err
 	}
 	return nil
 }
+
+// Tap passes a tap to the page: a finger down at x0, y0 and up at x1, y1. A touch that went down is
+// cancelled when it can't be lifted, so the page is never left with a finger on it.
+func (p *Page) Tap(ctx context.Context, x0, y0, x1, y1 float64) error {
+	if err := p.Touch(ctx, "down", x0, y0); err != nil {
+		return err
+	}
+	if err := p.Touch(ctx, "up", x1, y1); err != nil {
+		c, cancel := context.WithTimeout(context.Background(), cleanupWait)
+		defer cancel()
+		p.Touch(c, "cancel", x1, y1)
+		return err
+	}
+	return nil
+}
+
+// cleanupWait bounds the call that lets go of a key or a touch after the one asked for failed.
+const cleanupWait = 200 * time.Millisecond
 
 // IsYouTubeTV says whether u is YouTube's TV app.
 func IsYouTubeTV(u string) bool {

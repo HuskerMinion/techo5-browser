@@ -42,7 +42,7 @@ type App struct {
 	edge    bool          // and it went down at the left edge (the Back gesture, see EdgeZone)
 	from    PanelTouch    // where it went down
 	tv      bool          // and the page was YouTube's TV app (see SwipeStep)
-	anchor  PanelTouch    // where its last arrow key was pressed, for a swipe on the TV app
+	anchor  PanelTouch    // the point the next arrow key is measured from: where it went down, moved on by SwipeStep for each key
 	swiped  bool          // and it has moved beyond TapSlop
 }
 
@@ -282,10 +282,7 @@ func (a *App) Touch(ctx context.Context, t PanelTouch) error {
 	if dx > TapSlop || dy > TapSlop {
 		return nil
 	}
-	if err := p.Touch(ctx, "down", float64(from.X), float64(from.Y)); err != nil {
-		return err
-	}
-	return p.Touch(ctx, "up", float64(t.X), float64(t.Y))
+	return p.Tap(ctx, float64(from.X), float64(from.Y), float64(t.X), float64(t.Y))
 }
 
 // arrow is one arrow key: its name and key code.
@@ -343,6 +340,9 @@ func (a *App) swipe(ctx context.Context, p *cdp.Page, t PanelTouch) error {
 		}
 		break
 	}
+	if len(keys) == maxKeys {
+		a.anchor = t // the rest of a jump that large is dropped, not pressed later
+	}
 	tap := t.Phase == "up" && !a.swiped
 	a.mu.Unlock()
 	for _, k := range keys {
@@ -353,10 +353,7 @@ func (a *App) swipe(ctx context.Context, p *cdp.Page, t PanelTouch) error {
 	if !tap {
 		return nil
 	}
-	if err := p.Touch(ctx, "down", float64(from.X), float64(from.Y)); err != nil {
-		return err
-	}
-	return p.Touch(ctx, "up", float64(t.X), float64(t.Y))
+	return p.Tap(ctx, float64(from.X), float64(from.Y), float64(t.X), float64(t.Y))
 }
 
 func abs(n int) int {

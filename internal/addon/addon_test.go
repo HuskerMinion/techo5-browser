@@ -391,3 +391,18 @@ func TestSwipeOnYouTubeTVIsArrowKeys(t *testing.T) {
 		t.Errorf("other page: %v", got)
 	}
 }
+
+// A jump past maxKeys steps in one event presses maxKeys keys and drops the rest.
+func TestSwipeJumpIsCapped(t *testing.T) {
+	h := newHarness(t)
+	h.svc.Command(tctx(t), CmdYouTube, nil)
+	h.waitStart(t)
+	for _, tc := range []PanelTouch{{Phase: "down", X: 400, Y: 1200}, {Phase: "move", X: 400, Y: 0}, {Phase: "up", X: 400, Y: 0}} {
+		if err := h.svc.App.Touch(tctx(t), tc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, in := h.browser.state(); len(in) != 2*maxKeys {
+		t.Errorf("got %d inputs %v, want %d", len(in), in, 2*maxKeys)
+	}
+}
