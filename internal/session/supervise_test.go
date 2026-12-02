@@ -77,7 +77,7 @@ func TestSuperviseControlPipe(t *testing.T) {
 // Remove goes before the start; a Fresh folder starts empty and is gone once the session ends.
 func TestSuperviseFreshAndRemove(t *testing.T) {
 	d := t.TempDir()
-	stale, fresh := filepath.Join(d, "stale"), filepath.Join(d, "fresh")
+	stale, fresh, block := filepath.Join(d, "stale"), filepath.Join(d, "fresh"), filepath.Join(d, "block")
 	for _, f := range []string{filepath.Join(stale, "x"), filepath.Join(fresh, "left")} {
 		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
 			t.Fatal(err)
@@ -88,7 +88,8 @@ func TestSuperviseFreshAndRemove(t *testing.T) {
 	}
 	seen := filepath.Join(d, "seen")
 	p := Plan{
-		Remove: []string{stale},
+		Remove: []string{stale, block},
+		Block:  []string{block},
 		Fresh:  []string{fresh},
 		Main:   Proc{Name: "m", Argv: []string{"/bin/sh", "-c", "ls -A " + fresh + " > " + seen + "; test ! -e " + stale + " || echo stale >> " + seen + "; exit 1"}},
 	}
@@ -96,6 +97,9 @@ func TestSuperviseFreshAndRemove(t *testing.T) {
 	s.Run(context.Background(), p)
 	if b, err := os.ReadFile(seen); err != nil || len(b) != 0 {
 		t.Fatalf("at start: %q %v (want an empty fresh folder and no stale one)", b, err)
+	}
+	if st, err := os.Stat(block); err != nil || !st.IsDir() || st.Mode().Perm() != 0o500 {
+		t.Fatalf("block: %v %v", st, err)
 	}
 	if _, err := os.Stat(fresh); !os.IsNotExist(err) {
 		t.Fatalf("fresh folder after the session: %v", err)

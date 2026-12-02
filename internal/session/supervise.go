@@ -61,6 +61,11 @@ func WritePlan(p Plan) error {
 			return err
 		}
 	}
+	for _, d := range p.Block {
+		if err := os.Mkdir(d, 0o500); err != nil {
+			return err
+		}
+	}
 	for _, d := range p.Fresh {
 		// What a crashed session left behind takes tmpfs space; each folder starts empty.
 		if err := os.RemoveAll(d); err != nil {

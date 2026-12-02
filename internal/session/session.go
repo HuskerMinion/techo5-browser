@@ -105,6 +105,7 @@ type Plan struct {
 	Dirs       []string          // created 0700 before starting
 	Fresh      []string          // tmpfs folders emptied (or created 0700) before starting
 	Remove     []string          // removed before starting, if there
+	Block      []string          // after Remove: empty folders no one may write in, so a file of that name can't be made
 }
 
 // staleProfile lists what 0.1.1 and earlier kept in the profile on flash: caches now in CacheDir or
@@ -116,6 +117,10 @@ var staleProfile = []string{
 	"ActorSafetyLists", "OptimizationHints", "hyphen-data", "ZxcvbnData",
 	"BrowserMetrics", "BrowserMetrics-spare.pma", "optimization_guide_model_store",
 }
+
+// metricsSpare is the 4 MB file Chromium writes on its way out for the next start's metrics, even
+// with persistent histograms off: a read-only folder in its place makes that write fail, harmlessly.
+const metricsSpare = "BrowserMetrics-spare.pma"
 
 func (c Config) url() string {
 	if c.URL == "" {
@@ -284,6 +289,7 @@ func Build(c Config) (Plan, error) {
 	for _, s := range staleProfile {
 		p.Remove = append(p.Remove, filepath.Join(c.Data, "chromium", s))
 	}
+	p.Block = []string{filepath.Join(c.Data, "chromium", metricsSpare)}
 	if c.pageSettings() {
 		p.Dirs = append(p.Dirs, c.pageExt())
 		p.Files[filepath.Join(c.pageExt(), "manifest.json")] = pageManifest

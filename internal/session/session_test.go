@@ -357,6 +357,9 @@ func TestStaleProfileRemoved(t *testing.T) {
 	if !slices.Contains(p.Remove, "/d/chromium/Default/Cache") || !slices.Contains(p.Remove, "/d/chromium/BrowserMetrics-spare.pma") {
 		t.Fatalf("remove %q", p.Remove)
 	}
+	if !slices.Equal(p.Block, []string{"/d/chromium/BrowserMetrics-spare.pma"}) {
+		t.Fatalf("block %q", p.Block)
+	}
 	for _, r := range p.Remove {
 		for _, keep := range []string{"Network", "Cookies", "Local Storage", "IndexedDB", "Preferences", "Local State", "Login Data"} {
 			if strings.Contains(r, keep) {
