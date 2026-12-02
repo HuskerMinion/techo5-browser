@@ -56,12 +56,17 @@ func WritePlan(p Plan) error {
 			return err
 		}
 	}
-	if p.ShmDir != "" {
-		// Segments a crashed session left behind take tmpfs space; the folder starts empty.
-		if err := os.RemoveAll(p.ShmDir); err != nil {
+	for _, d := range p.Remove {
+		if err := os.RemoveAll(d); err != nil {
 			return err
 		}
-		if err := os.Mkdir(p.ShmDir, 0o700); err != nil {
+	}
+	for _, d := range p.Fresh {
+		// What a crashed session left behind takes tmpfs space; each folder starts empty.
+		if err := os.RemoveAll(d); err != nil {
+			return err
+		}
+		if err := os.Mkdir(d, 0o700); err != nil {
 			return err
 		}
 	}
@@ -70,7 +75,7 @@ func WritePlan(p Plan) error {
 
 // Run writes the plan, starts the background processes, then Main, restarting Main when it exits
 // until ctx is canceled or it has crashed more than MaxRestarts times. A background process that exits
-// ends the session. On return everything has been stopped.
+// ends the session. On return everything has been stopped and the Fresh folders removed.
 func (s *Supervisor) Run(ctx context.Context, p Plan) error {
 	s.defaults()
 	if err := WritePlan(p); err != nil {
@@ -80,7 +85,13 @@ func (s *Supervisor) Run(ctx context.Context, p Plan) error {
 	defer cancel()
 
 	var started []*proc
-	defer func() { stopAll(started, s.Grace) }()
+	defer func() {
+		stopAll(started, s.Grace)
+		// The tmpfs folders are given back once nothing uses them: /tmp is small and shared.
+		for _, d := range p.Fresh {
+			os.RemoveAll(d)
+		}
+	}()
 	bgDied := make(chan string, len(p.Background))
 	for _, b := range p.Background {
 		pr, err := s.start(b)

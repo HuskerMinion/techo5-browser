@@ -46,7 +46,7 @@ func TestDRMPlan(t *testing.T) {
 	want := []string{
 		"/d/runtime/usr/bin/cage", "-d", "--", "/d/runtime/usr/lib/chromium/chromium",
 		"--no-sandbox", "--kiosk", "--no-first-run", "--ozone-platform=wayland",
-		"--user-data-dir=/d/chromium", "--disk-cache-size=33554432",
+		"--user-data-dir=/d/chromium", "--disk-cache-dir=/tmp/techo5-browser-cache-0", "--disk-cache-size=8388608", "--disable-gpu-shader-disk-cache", "--disable-component-update",
 		"--autoplay-policy=no-user-gesture-required", "--password-store=basic", "--disable-dev-shm-usage",
 		"--noerrdialogs", "--disable-infobars", "--remote-debugging-pipe",
 		"--user-agent=" + TVUserAgent, "--app=https://www.youtube.com/tv",
@@ -84,7 +84,7 @@ func TestFBPlan(t *testing.T) {
 	want := []string{
 		"/d/runtime/usr/lib/chromium/chromium",
 		"--no-sandbox", "--kiosk", "--no-first-run", "--ozone-platform=x11",
-		"--user-data-dir=/d/chromium", "--disk-cache-size=33554432",
+		"--user-data-dir=/d/chromium", "--disk-cache-dir=/tmp/techo5-browser-cache-0", "--disk-cache-size=8388608", "--disable-gpu-shader-disk-cache", "--disable-component-update",
 		"--autoplay-policy=no-user-gesture-required", "--password-store=basic", "--disable-dev-shm-usage",
 		"--noerrdialogs", "--disable-infobars", "--remote-debugging-pipe", "--window-position=0,0", "--window-size=1024,600",
 		"--app=https://example.org/x",
@@ -272,8 +272,8 @@ func TestShmShim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Files["/d/sysvshm.so"] == "" || p.ShmDir != "/tmp/techo5-browser-shm-65534" {
-		t.Fatalf("shim %d bytes, dir %q", len(p.Files["/d/sysvshm.so"]), p.ShmDir)
+	if p.Files["/d/sysvshm.so"] == "" || !slices.Equal(p.Fresh, []string{"/tmp/techo5-browser-cache-65534", "/tmp/techo5-browser-shm-65534"}) {
+		t.Fatalf("shim %d bytes, fresh %q", len(p.Files["/d/sysvshm.so"]), p.Fresh)
 	}
 	x := strings.Join(p.Background[0].Env, " ")
 	m := strings.Join(p.Main.Env, " ")
@@ -289,7 +289,7 @@ func TestShmShim(t *testing.T) {
 	}
 	c.ShmShim = false
 	p, _ = Build(c)
-	if strings.Contains(strings.Join(p.Main.Env, " "), "LD_PRELOAD") || p.ShmDir != "" {
+	if strings.Contains(strings.Join(p.Main.Env, " "), "LD_PRELOAD") || !slices.Equal(p.Fresh, []string{"/tmp/techo5-browser-cache-65534"}) {
 		t.Error("shim used while off")
 	}
 }

@@ -73,3 +73,31 @@ func TestSuperviseControlPipe(t *testing.T) {
 	}
 	<-done
 }
+
+// Remove goes before the start; a Fresh folder starts empty and is gone once the session ends.
+func TestSuperviseFreshAndRemove(t *testing.T) {
+	d := t.TempDir()
+	stale, fresh := filepath.Join(d, "stale"), filepath.Join(d, "fresh")
+	for _, f := range []string{filepath.Join(stale, "x"), filepath.Join(fresh, "left")} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := filepath.Join(d, "seen")
+	p := Plan{
+		Remove: []string{stale},
+		Fresh:  []string{fresh},
+		Main:   Proc{Name: "m", Argv: []string{"/bin/sh", "-c", "ls -A " + fresh + " > " + seen + "; test ! -e " + stale + " || echo stale >> " + seen + "; exit 1"}},
+	}
+	s := &Supervisor{MaxRestarts: 0, RestartWait: time.Millisecond, Grace: time.Second}
+	s.Run(context.Background(), p)
+	if b, err := os.ReadFile(seen); err != nil || len(b) != 0 {
+		t.Fatalf("at start: %q %v (want an empty fresh folder and no stale one)", b, err)
+	}
+	if _, err := os.Stat(fresh); !os.IsNotExist(err) {
+		t.Fatalf("fresh folder after the session: %v", err)
+	}
+}

@@ -24,8 +24,9 @@ const DefaultURL = "https://www.youtube.com/tv"
 // (Tizen 5.5) YouTube showed "This device no longer fully supports YouTube".
 const TVUserAgent = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36"
 
-// DiskCacheBytes is Chromium's disk cache limit: the data dir is on flash.
-const DiskCacheBytes = 32 << 20
+// DiskCacheBytes is Chromium's disk cache limit. The cache is in CacheDir, on tmpfs, never the
+// add-on's flash; /tmp is 32 MB on a Show and the shm shim's frame segments live there too.
+const DiskCacheBytes = 8 << 20
 
 // Config is what a session is built from.
 type Config struct {
@@ -91,7 +92,17 @@ type Plan struct {
 	After      []Proc
 	Files      map[string]string // path -> contents to write before starting
 	Dirs       []string          // created 0700 before starting
-	ShmDir     string            // emptied (or created 0700) before starting, when the shm shim is used
+	Fresh      []string          // tmpfs folders emptied (or created 0700) before starting
+	Remove     []string          // removed before starting, if there
+}
+
+// staleProfile are what 0.1.1 and earlier kept in the profile on flash: caches now in CacheDir or
+// not kept, and downloaded components. Removed at each start (nothing, once gone).
+var staleProfile = []string{
+	"Default/Cache", "Default/Code Cache", "Default/GPUCache", "Default/DawnWebGPUCache", "Default/DawnGraphiteCache",
+	"GPUPersistentCache", "GrShaderCache", "GraphiteDawnCache", "ShaderCache",
+	"component_crx_cache", "extensions_crx_cache", "CertificateRevocation", "OnDeviceHeadSuggestModel",
+	"ActorSafetyLists", "OptimizationHints", "hyphen-data", "ZxcvbnData",
 }
 
 func (c Config) url() string {
@@ -123,8 +134,12 @@ func (c Config) pageGain() bool { return c.GainInPage && c.AudioSocket == "" }
 
 // ShmDir is where the shim keeps shared memory segments: tmpfs, never the add-on's flash, and the
 // browser user's alone.
-func (c Config) ShmDir() string  { return fmt.Sprintf("/tmp/techo5-browser-shm-%d", c.UID) }
-func (c Config) pageExt() string { return filepath.Join(c.Data, "extensions", "techo5") }
+func (c Config) ShmDir() string { return fmt.Sprintf("/tmp/techo5-browser-shm-%d", c.UID) }
+
+// CacheDir holds Chromium's disk caches (HTTP and code): tmpfs, so a session's caching never writes to
+// flash. It starts empty each session.
+func (c Config) CacheDir() string { return fmt.Sprintf("/tmp/techo5-browser-cache-%d", c.UID) }
+func (c Config) pageExt() string  { return filepath.Join(c.Data, "extensions", "techo5") }
 
 // pageSettings says whether the built-in extension has anything to do.
 func (c Config) pageSettings() bool {
@@ -183,7 +198,12 @@ func (c Config) ChromiumArgs() []string {
 		"--no-first-run",
 		"--ozone-platform=" + ozone,
 		"--user-data-dir=" + filepath.Join(c.Data, "chromium"),
+		"--disk-cache-dir=" + c.CacheDir(),
 		"--disk-cache-size=" + strconv.Itoa(DiskCacheBytes),
+		// Kept off flash too: compiled GPU shaders, and the components Chromium would otherwise
+		// download and keep in the profile at each start (certificate lists, models, ~40 MB).
+		"--disable-gpu-shader-disk-cache",
+		"--disable-component-update",
 		"--autoplay-policy=no-user-gesture-required",
 		"--password-store=basic",
 		"--disable-dev-shm-usage",
@@ -242,6 +262,10 @@ func Build(c Config) (Plan, error) {
 	p := Plan{
 		Dirs:  []string{c.runDir(), filepath.Join(c.Data, "home"), filepath.Join(c.Data, "cache"), filepath.Join(c.Data, "chromium")},
 		Files: map[string]string{c.fontsConf(): FontsConf(c), filepath.Join(c.Data, "home", ".asoundrc"): ASoundRC(c)},
+		Fresh: []string{c.CacheDir()},
+	}
+	for _, s := range staleProfile {
+		p.Remove = append(p.Remove, filepath.Join(c.Data, "chromium", s))
 	}
 	if c.pageSettings() {
 		p.Dirs = append(p.Dirs, c.pageExt())
@@ -274,7 +298,7 @@ func Build(c Config) (Plan, error) {
 		cenv := env
 		if c.ShmShim {
 			p.Files[c.shmShim()] = xkbshim.SysVShm
-			p.ShmDir = c.ShmDir()
+			p.Fresh = append(p.Fresh, c.ShmDir())
 			preload += ":" + c.shmShim()
 			cenv = append(append([]string(nil), env...), "LD_PRELOAD="+c.shmShim(), "TECHO5_SHM_DIR="+c.ShmDir())
 			sort.Strings(cenv)
