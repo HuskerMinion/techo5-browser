@@ -38,7 +38,9 @@ Getting back to TECHO5 always works:
 
 An alarm, a call or anything TECHO5 has to show takes the screen back too.
 
-In a page, swipe right from the left edge to go back (YouTube's own Back in its TV app). Sound goes
+In a page, swipe right from the left edge to go back (YouTube's own Back in its TV app). YouTube's TV
+app is made for a remote, so there a swipe moves between rows and videos (as its arrow keys would) and
+a tap chooses. Sound goes
 through TECHO5, so the device's volume and quiet hours apply.
 
 ## Home Assistant and voice
