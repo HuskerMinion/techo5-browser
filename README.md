@@ -7,7 +7,9 @@ the site draws it).
 It needs TECHO5 v1.6.59 (Spot v1.4.59) or later: the add-on API's panel handoff (`panel1`), which lends
 an add-on the whole screen, its touches and a sound socket, and takes them back at once.
 
-Tested on the Echo Show 8 (2nd gen) and the Echo Spot.
+Tested on every Echo Show TECHO5 runs on (Show 5 1st and 2nd gen, Show 8 1st and 2nd gen) and the
+Echo Spot. YouTube plays smoothly on all of them. The Echo Dots have no screen, so it
+isn't offered there.
 
 ## Install
 
@@ -67,11 +69,11 @@ device:
 
 - The runtime is Chromium, cage, Xorg, Mesa and fonts from Alpine's aarch64 packages. They are
   downloaded into the add-on's data folder and checked against Alpine's signing keys. No root and no
-  chroot: the programs run through the runtime's own musl loader. Both supported devices have 64-bit
-  kernels, so one aarch64 runtime serves both, whatever the device's own userspace is.
+  chroot: the programs run through the runtime's own musl loader. Every supported device has a 64-bit
+  kernel, so one aarch64 runtime serves them all, whatever the device's own userspace is.
 - The display is the one TECHO5 lends:
   - DRM/KMS with `cage` (Show 8 2nd gen, with its GPU)
-  - Xorg with the fbdev driver (Spot)
+  - Xorg with the fbdev driver (Show 5s, Show 8 1st gen and Spot)
 - Chromium runs with `--no-sandbox`, as the add-on's own unprivileged user: its sandbox needs user
   namespaces, which the devices' kernels don't have.
 - The add-on drives the page over Chromium's debugging pipe, not a network port.
