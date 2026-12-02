@@ -138,7 +138,7 @@ func (p *Page) Key(ctx context.Context, key string, code int) error {
 }
 
 // Tap passes a tap to the page: a finger down at x0, y0 and up at x1, y1. A touch that went down is
-// cancelled when it can't be lifted, so the page is never left with a finger on it.
+// canceled when it can't be lifted, so the page is never left with a finger on it.
 func (p *Page) Tap(ctx context.Context, x0, y0, x1, y1 float64) error {
 	if err := p.Touch(ctx, "down", x0, y0); err != nil {
 		return err
