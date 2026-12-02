@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/url"
 	"strings"
@@ -325,12 +326,8 @@ func TestLeftEdgeSwipeIsBack(t *testing.T) {
 	// Down the edge rather than across: not Back, and not a tap either (a scroll), so dropped.
 	touch("down", 3, 100)
 	touch("up", 80, 400)
-	// Elsewhere: passed on as it comes.
-	touch("down", 400, 300)
-	touch("move", 500, 300)
-	touch("up", 600, 300)
 	_, in := h.browser.state()
-	want := []string{"rawKeyDownEscape", "keyUpEscape", "touchStart", "touchEnd", "touchStart", "touchMove", "touchEnd"}
+	want := []string{"rawKeyDownEscape", "keyUpEscape", "touchStart", "touchEnd"}
 	if len(in) != len(want) {
 		t.Fatalf("got %v, want %v", in, want)
 	}
@@ -338,5 +335,59 @@ func TestLeftEdgeSwipeIsBack(t *testing.T) {
 		if in[i] != want[i] {
 			t.Fatalf("got %v, want %v", in, want)
 		}
+	}
+}
+
+// On YouTube's TV app a swipe is arrow keys, one for each SwipeStep, as a scroll would move; a tap is
+// still a tap. Another page gets the touches as they come.
+func TestSwipeOnYouTubeTVIsArrowKeys(t *testing.T) {
+	h := newHarness(t)
+	h.svc.Command(tctx(t), CmdYouTube, nil)
+	h.waitStart(t)
+	if u, _ := h.browser.state(); !cdp.IsYouTubeTV(u) {
+		t.Fatalf("opened %q", u)
+	}
+	touch := func(phase string, x, y int) {
+		if err := h.svc.App.Touch(tctx(t), PanelTouch{Phase: phase, X: x, Y: y}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Up two steps: Down twice.
+	touch("down", 400, 400)
+	touch("move", 402, 330)
+	touch("move", 405, 230)
+	touch("up", 405, 220)
+	// Left one step: Right.
+	touch("down", 400, 300)
+	touch("move", 310, 310)
+	touch("up", 300, 310)
+	// Right a little past TapSlop but short of a step: nothing.
+	touch("down", 400, 300)
+	touch("up", 440, 300)
+	// A tap.
+	touch("down", 400, 300)
+	touch("up", 405, 302)
+	// Moved away and back: not a tap.
+	touch("down", 400, 300)
+	touch("move", 400, 350)
+	touch("up", 400, 300)
+	// A cancel presses nothing.
+	touch("down", 400, 300)
+	touch("cancel", 0, 0)
+	_, in := h.browser.state()
+	want := []string{"rawKeyDownArrowDown", "keyUpArrowDown", "rawKeyDownArrowDown", "keyUpArrowDown",
+		"rawKeyDownArrowRight", "keyUpArrowRight", "touchStart", "touchEnd"}
+	if fmt.Sprint(in) != fmt.Sprint(want) {
+		t.Fatalf("got %v, want %v", in, want)
+	}
+
+	// Another page: touches pass as they come.
+	h.svc.Command(tctx(t), CmdOpen, map[string]any{"url": "https://example.com/"})
+	touch("down", 400, 300)
+	touch("move", 400, 200)
+	touch("up", 400, 100)
+	_, in = h.browser.state()
+	if got := fmt.Sprint(in[len(want):]); got != "[touchStart touchMove touchEnd]" {
+		t.Errorf("other page: %v", got)
 	}
 }

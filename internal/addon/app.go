@@ -41,6 +41,9 @@ type App struct {
 	down    bool          // a finger is on the screen
 	edge    bool          // and it went down at the left edge (the Back gesture, see EdgeZone)
 	from    PanelTouch    // where it went down
+	tv      bool          // and the page was YouTube's TV app (see SwipeStep)
+	anchor  PanelTouch    // where its last arrow key was pressed, for a swipe on the TV app
+	swiped  bool          // and it has moved beyond TapSlop
 }
 
 // ErrNotShowing is returned for what needs the browser on the screen.
@@ -209,12 +212,27 @@ const (
 	TapSlop = 24
 )
 
-// Touch passes a touch from TECHO5 to the page, or makes it Back (see EdgeZone). A move or an up with
-// no finger down is dropped.
+// SwipeStep is how far a finger moves on YouTube's TV app for each arrow key it presses. That app is
+// made for a TV remote: it moves between rows and tiles only with the arrow keys and ignores a drag,
+// so a swipe there becomes arrow keys, as a scroll would move: up a step is Down, left a step is Right.
+// A touch that stays within TapSlop is passed on as the tap it was.
+const SwipeStep = 80
+
+// maxKeys bounds the arrow keys one touch event can press, for a jump in the reported position.
+const maxKeys = 8
+
+// Touch passes a touch from TECHO5 to the page, or makes it Back (see EdgeZone), or arrow keys on
+// YouTube's TV app (see SwipeStep). A move or an up with no finger down is dropped.
 func (a *App) Touch(ctx context.Context, t PanelTouch) error {
 	p, err := a.current()
 	if err != nil {
 		return err
+	}
+	tv := false
+	if t.Phase == "down" {
+		if cur, err := p.Current(ctx); err == nil {
+			tv = cdp.IsYouTubeTV(cur.URL)
+		}
 	}
 	a.mu.Lock()
 	edge, from := a.edge, a.from
@@ -223,6 +241,7 @@ func (a *App) Touch(ctx context.Context, t PanelTouch) error {
 		a.down = true
 		a.edge = t.X < EdgeZone
 		a.from = t
+		a.tv, a.anchor, a.swiped = tv, t, false
 		edge = a.edge
 	case "move":
 		if !a.down {
@@ -235,6 +254,9 @@ func (a *App) Touch(ctx context.Context, t PanelTouch) error {
 			return nil
 		}
 		a.down, a.edge = false, false
+	}
+	if !edge && a.tv {
+		return a.swipe(ctx, p, t) // unlocks a.mu
 	}
 	a.mu.Unlock()
 	if !edge {
@@ -264,4 +286,82 @@ func (a *App) Touch(ctx context.Context, t PanelTouch) error {
 		return err
 	}
 	return p.Touch(ctx, "up", float64(t.X), float64(t.Y))
+}
+
+// arrow is one arrow key: its name and key code.
+type arrow struct {
+	key  string
+	code int
+}
+
+var (
+	arrowUp    = arrow{"ArrowUp", 38}
+	arrowDown  = arrow{"ArrowDown", 40}
+	arrowLeft  = arrow{"ArrowLeft", 37}
+	arrowRight = arrow{"ArrowRight", 39}
+)
+
+// swipe handles a touch on YouTube's TV app (see SwipeStep). It is called with a.mu held, and
+// unlocks it.
+func (a *App) swipe(ctx context.Context, p *cdp.Page, t PanelTouch) error {
+	from := a.from
+	if t.Phase == "cancel" {
+		a.mu.Unlock()
+		return nil
+	}
+	if t.Phase == "down" {
+		a.mu.Unlock()
+		return nil // held until it is a swipe or a tap
+	}
+	if abs(t.X-from.X) > TapSlop || abs(t.Y-from.Y) > TapSlop {
+		a.swiped = true
+	}
+	var keys []arrow
+	for len(keys) < maxKeys {
+		dx, dy := t.X-a.anchor.X, t.Y-a.anchor.Y
+		switch {
+		case abs(dx) >= SwipeStep && abs(dx) >= abs(dy):
+			if dx < 0 {
+				keys = append(keys, arrowRight)
+				a.anchor.X -= SwipeStep
+			} else {
+				keys = append(keys, arrowLeft)
+				a.anchor.X += SwipeStep
+			}
+			a.anchor.Y = t.Y
+			continue
+		case abs(dy) >= SwipeStep:
+			if dy < 0 {
+				keys = append(keys, arrowDown)
+				a.anchor.Y -= SwipeStep
+			} else {
+				keys = append(keys, arrowUp)
+				a.anchor.Y += SwipeStep
+			}
+			a.anchor.X = t.X
+			continue
+		}
+		break
+	}
+	tap := t.Phase == "up" && !a.swiped
+	a.mu.Unlock()
+	for _, k := range keys {
+		if err := p.Key(ctx, k.key, k.code); err != nil {
+			return err
+		}
+	}
+	if !tap {
+		return nil
+	}
+	if err := p.Touch(ctx, "down", float64(from.X), float64(from.Y)); err != nil {
+		return err
+	}
+	return p.Touch(ctx, "up", float64(t.X), float64(t.Y))
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
