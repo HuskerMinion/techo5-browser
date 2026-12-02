@@ -1,0 +1,130 @@
+{
+  "id": "techo5-browser",
+  "version": "0.1.0",
+  "command": [
+    "techo5-browser"
+  ],
+  "args": [
+    "-data",
+    "{state}"
+  ],
+  "ports": [],
+  "root": false,
+  "memory_mb": 450,
+  "api": 1,
+  "capabilities": [
+    "commands",
+    "settings",
+    "entities",
+    "screen",
+    "panel"
+  ],
+  "commands": [
+    {
+      "name": "youtube",
+      "args": {
+        "search": {
+          "type": "string",
+          "max": 200
+        }
+      }
+    },
+    {
+      "name": "open",
+      "args": {
+        "page": {
+          "type": "string",
+          "max": 64
+        },
+        "url": {
+          "type": "string",
+          "max": 1024
+        }
+      }
+    },
+    {
+      "name": "back"
+    },
+    {
+      "name": "close"
+    }
+  ],
+  "settings": {
+    "fields": [
+      {
+        "key": "page1_name",
+        "label": "Page 1 name (what you say)",
+        "type": "string",
+        "max": 64
+      },
+      {
+        "key": "page1_url",
+        "label": "Page 1 address (http or https)",
+        "type": "string",
+        "max": 1024
+      },
+      {
+        "key": "page2_name",
+        "label": "Page 2 name (what you say)",
+        "type": "string",
+        "max": 64
+      },
+      {
+        "key": "page2_url",
+        "label": "Page 2 address (http or https)",
+        "type": "string",
+        "max": 1024
+      },
+      {
+        "key": "page3_name",
+        "label": "Page 3 name (what you say)",
+        "type": "string",
+        "max": 64
+      },
+      {
+        "key": "page3_url",
+        "label": "Page 3 address (http or https)",
+        "type": "string",
+        "max": 1024
+      },
+      {
+        "key": "page4_name",
+        "label": "Page 4 name (what you say)",
+        "type": "string",
+        "max": 64
+      },
+      {
+        "key": "page4_url",
+        "label": "Page 4 address (http or https)",
+        "type": "string",
+        "max": 1024
+      },
+      {
+        "key": "page5_name",
+        "label": "Page 5 name (what you say)",
+        "type": "string",
+        "max": 64
+      },
+      {
+        "key": "page5_url",
+        "label": "Page 5 address (http or https)",
+        "type": "string",
+        "max": 1024
+      }
+    ]
+  },
+  "entities": [
+    {
+      "domain": "binary_sensor",
+      "id": "showing",
+      "name": "Showing",
+      "icon": "mdi:monitor"
+    },
+    {
+      "domain": "sensor",
+      "id": "page",
+      "name": "Page",
+      "icon": "mdi:web"
+    }
+  ]
+}

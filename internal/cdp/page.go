@@ -1,0 +1,154 @@
+package cdp
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"strings"
+	"sync"
+)
+
+// Page drives the browser's one page (the --app window): what it shows, going back, keys.
+type Page struct {
+	c       *Conn
+	mu      sync.Mutex
+	session string
+}
+
+// NewPage drives the page of the browser at the other end of c.
+func NewPage(c *Conn) *Page { return &Page{c: c} }
+
+// Target is a page as Chromium lists it.
+type Target struct {
+	ID    string `json:"targetId"`
+	Type  string `json:"type"`
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
+// ErrNoPage is returned while the browser has no page open yet.
+var ErrNoPage = errors.New("cdp: the browser has no page")
+
+// Current is the page shown: its title and address.
+func (p *Page) Current(ctx context.Context) (Target, error) {
+	var r struct {
+		TargetInfos []Target `json:"targetInfos"`
+	}
+	if err := p.c.Call(ctx, "", "Target.getTargets", nil, &r); err != nil {
+		return Target{}, err
+	}
+	for _, t := range r.TargetInfos {
+		if t.Type == "page" {
+			return t, nil
+		}
+	}
+	return Target{}, ErrNoPage
+}
+
+// attach returns a session on the page, attaching once.
+func (p *Page) attach(ctx context.Context) (string, error) {
+	p.mu.Lock()
+	s := p.session
+	p.mu.Unlock()
+	if s != "" {
+		return s, nil
+	}
+	t, err := p.Current(ctx)
+	if err != nil {
+		return "", err
+	}
+	var r struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := p.c.Call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": t.ID, "flatten": true}, &r); err != nil {
+		return "", err
+	}
+	p.mu.Lock()
+	p.session = r.SessionID
+	p.mu.Unlock()
+	return r.SessionID, nil
+}
+
+// call runs a command on the page, attaching again once if the session was lost (the page was
+// replaced, which a cross-site navigation can do).
+func (p *Page) call(ctx context.Context, method string, params, result any) error {
+	for try := 0; ; try++ {
+		s, err := p.attach(ctx)
+		if err != nil {
+			return err
+		}
+		err = p.c.Call(ctx, s, method, params, result)
+		var ce *Error
+		if try == 0 && errors.As(err, &ce) {
+			p.mu.Lock()
+			if p.session == s {
+				p.session = ""
+			}
+			p.mu.Unlock()
+			continue
+		}
+		return err
+	}
+}
+
+// Navigate shows u.
+func (p *Page) Navigate(ctx context.Context, u string) error {
+	var r struct {
+		ErrorText string `json:"errorText"`
+	}
+	if err := p.call(ctx, "Page.navigate", map[string]any{"url": u}, &r); err != nil {
+		return err
+	}
+	if r.ErrorText != "" {
+		return errors.New("cdp: " + r.ErrorText)
+	}
+	return nil
+}
+
+// Back goes one step back: in YouTube's TV app, its own Back (the Escape key, as a TV remote's
+// Back reaches it); on any other page, the browser's history.
+func (p *Page) Back(ctx context.Context) error {
+	t, err := p.Current(ctx)
+	if err != nil {
+		return err
+	}
+	if IsYouTubeTV(t.URL) {
+		return p.Key(ctx, "Escape", 27)
+	}
+	return p.call(ctx, "Runtime.evaluate", map[string]any{"expression": "history.back()"}, nil)
+}
+
+// Key presses and lets go of one key, as a keyboard or a TV remote would.
+func (p *Page) Key(ctx context.Context, key string, code int) error {
+	for _, typ := range []string{"rawKeyDown", "keyUp"} {
+		ev := map[string]any{"type": typ, "key": key, "code": key, "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code}
+		if err := p.call(ctx, "Input.dispatchKeyEvent", ev, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// IsYouTubeTV says whether u is YouTube's TV app.
+func IsYouTubeTV(u string) bool {
+	pu, err := url.Parse(u)
+	if err != nil {
+		return false
+	}
+	h := strings.TrimPrefix(pu.Hostname(), "www.")
+	return h == "youtube.com" && (pu.Path == "/tv" || strings.HasPrefix(pu.Path, "/tv/"))
+}
+
+// Touch passes one touch to the page, as a touch screen would: phase "down", "move", "up" or
+// "cancel", at x, y in the page's pixels (the screen's, upright).
+func (p *Page) Touch(ctx context.Context, phase string, x, y float64) error {
+	typ := map[string]string{"down": "touchStart", "move": "touchMove", "up": "touchEnd", "cancel": "touchCancel"}[phase]
+	if typ == "" {
+		return errors.New("cdp: touch phase " + phase)
+	}
+	points := []map[string]float64{{"x": x, "y": y}}
+	if typ == "touchEnd" || typ == "touchCancel" {
+		points = []map[string]float64{} // the finger is gone
+	}
+	return p.call(ctx, "Input.dispatchTouchEvent", map[string]any{"type": typ, "touchPoints": points}, nil)
+}

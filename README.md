@@ -1,0 +1,90 @@
+# techo5-browser
+
+A [TECHO5](https://github.com/HuskerMinion/techo5) add-on that runs a real browser (Chromium) full screen
+on the device: YouTube's TV app, and up to five pages of your own (cameras, recipes, a dashboard as
+the site draws it).
+
+It needs TECHO5 v1.6.59 (Spot v1.4.59) or later: the add-on API's panel handoff (`panel1`), which lends
+an add-on the whole screen, its touches and a sound socket, and takes them back at once.
+
+Tested on the Echo Show 8 (2nd gen) and the Echo Spot.
+
+## Install
+
+From the device's setup page: **System > Add-ons > Browser > Install**.
+
+On its first start the add-on downloads and sets up its browser runtime, about 700 MB on the device,
+which takes a minute or two. It needs about 1.2 GB free while it installs. Until it's done, its tile
+page doesn't show and commands get no answer. The runtime is kept and reused; a reinstall of the
+add-on fetches it again.
+
+While the browser is open it uses about 450 MB of memory.
+
+## Using it
+
+Open it from the add-on's tile page (the **Add-ons** tab on the device): **YouTube**, and a button for
+each page saved in the add-on's settings (on the setup page, **System > Add-ons > Browser**: up to five,
+each a name and an address).
+
+Getting back to TECHO5 always works:
+
+- swipe down from the top edge of the screen,
+- hold both volume buttons for 5 seconds,
+- say the wake word,
+- release it on the setup page (**System > Add-ons > Browser > Release the screen**),
+- or close it by voice or from Home Assistant.
+
+An alarm, a call or anything TECHO5 has to show takes the screen back too.
+
+In a page, swipe right from the left edge to go back (YouTube's own Back in its TV app). Sound goes
+through TECHO5, so the device's volume and quiet hours apply.
+
+## Home Assistant and voice
+
+The add-on adds two entities to the device in Home Assistant:
+
+- **Browser Showing**: whether the browser holds the screen.
+- **Browser Page**: the title of the page it shows.
+
+Its commands (TECHO5's `esphome.<device>_addon_command` action, `addon: techo5-browser`) are:
+
+| Command | Arguments | Does |
+|---|---|---|
+| `youtube` | `search` (optional) | opens YouTube, or searches it |
+| `open` | `page` (a saved page's name) or `url` | opens a page |
+| `back` | | goes back one step |
+| `close` | | closes the browser and gives the screen back |
+
+For voice, copy [`homeassistant/techo5_browser.yaml`](homeassistant/techo5_browser.yaml) to
+`config/packages/` and restart Home Assistant. The file's header has the details. Then say, to the
+device:
+
+- "open YouTube", "play lofi music on YouTube", "search YouTube for bluey"
+- "show the cameras on the screen", "open recipes in the browser", "show the cameras page"
+- "go back", "close the browser"
+
+## How it runs
+
+- The runtime is Chromium, cage, Xorg, Mesa and fonts from Alpine's aarch64 packages. They are
+  downloaded into the add-on's data folder and checked against Alpine's signing keys. No root and no
+  chroot: the programs run through the runtime's own musl loader. Both supported devices have 64-bit
+  kernels, so one aarch64 runtime serves both, whatever the device's own userspace is.
+- The display is the one TECHO5 lends:
+  - DRM/KMS with `cage` (Show 8 2nd gen, with its GPU)
+  - Xorg with the fbdev driver (Spot)
+- Chromium runs with `--no-sandbox`, as the add-on's own unprivileged user: its sandbox needs user
+  namespaces, which the devices' kernels don't have.
+- The add-on drives the page over Chromium's debugging pipe, not a network port.
+- Sound goes to TECHO5's sound socket through a small ALSA plugin, so TECHO5 sets the level.
+
+For bench testing without TECHO5's API, flags such as `-url`, `-rotate` and `-stdin-commands` run the
+session directly (`techo5-browser -h` lists them all).
+
+## Build
+
+`./build.sh` builds `bin/techo5-browser-arm` (GOARM=7) and `bin/techo5-browser-arm64`. Tests:
+`go vet ./... && go test ./...`.
+
+## License
+
+MIT.

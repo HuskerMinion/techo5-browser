@@ -1,0 +1,143 @@
+# techo5-browser: the browser by voice on TECHO5 devices. The whole Home Assistant side, in one package.
+#
+# Install:
+#   1. Copy this file to config/packages/techo5_browser.yaml. If configuration.yaml has no packages
+#      yet, add to it:
+#        homeassistant:
+#          packages: !include_dir_named packages
+#   2. Restart Home Assistant.
+#
+# What you say opens on the device you said it to. Typed in Home Assistant's Assist instead, it goes
+# to the device named in fallback: below, if you set one.
+#
+# Then say:
+#   "open YouTube", "play lofi music on YouTube", "search YouTube for bluey"
+#   "show the cameras on the screen", "open recipes in the browser", "show the cameras page"
+#     (pages are the ones saved in the add-on's settings on the device, by the name you gave them)
+#   "go back", "close the browser", "close YouTube"
+# Swiping down from the top edge of the screen always gives the device back, as does the wake word.
+#
+# A page's sentences end in "on the screen", "in the browser" or "page" on purpose: a bare "open
+# {anything}" would also catch Home Assistant's own "open the garage door".
+#
+# The add-on's commands are also actions for your own automations, for example the cameras on the
+# kitchen device when the doorbell rings:
+#   - action: esphome.kitchen_addon_command
+#     data:
+#       addon: techo5-browser
+#       command: open
+#       args: '{"page": "cameras"}'
+
+automation:
+  - id: techo5_browser_voice
+    alias: Browser by voice
+    mode: parallel
+    # Home Assistant runs every automation whose sentence matches what was said, all at once, and says
+    # the first answer: each sentence here matches in one trigger only.
+    triggers:
+      - trigger: conversation
+        id: youtube
+        command:
+          - "[and|um|uh|so|ok|okay] (open|start|launch|show) youtube"
+      - trigger: conversation
+        id: youtube_search
+        command:
+          - "[and|um|uh|so|ok|okay] (play|find|show [me]) {search} on youtube"
+          - "[and|um|uh|so|ok|okay] search youtube for {search}"
+          - "[and|um|uh|so|ok|okay] search for {search} on youtube"
+      - trigger: conversation
+        id: open
+        command:
+          - "[and|um|uh|so|ok|okay] (open|show [me]) [the] {page} (on|in) [the] (screen|browser)"
+          - "[and|um|uh|so|ok|okay] (open|show [me]) [the] {page} page"
+      - trigger: conversation
+        id: back
+        command:
+          - "[and|um|uh|so|ok|okay] go back [(on|in) [the] (screen|browser|youtube)]"
+      - trigger: conversation
+        id: close
+        command:
+          - "[and|um|uh|so|ok|okay] (close|exit|quit) [the] (browser|youtube)"
+    actions:
+      - action: script.techo5_browser
+        data:
+          command: "{{ 'youtube' if trigger.id == 'youtube_search' else trigger.id }}"
+          search: "{{ trigger.slots.search | default('') }}"
+          page: "{{ trigger.slots.page | default('') }}"
+          device_id: "{{ trigger.device_id | default('') }}"
+        response_variable: answer
+      - set_conversation_response: "{{ answer.text | default('') }}"
+
+script:
+  techo5_browser:
+    alias: Browser by voice, on the device that heard it
+    mode: parallel
+    fields:
+      command:
+        description: "youtube, open, back or close"
+      search:
+        description: What to search YouTube for (youtube; empty opens YouTube)
+      page:
+        description: A saved page's name (open)
+      device_id:
+        description: The device that heard it (trigger.device_id)
+    variables:
+      fallback: "" # the device used when nothing heard it (typed in Assist): its name, like kitchen
+      # The device: the one that heard it, else the one whose voice satellite is answering now, else
+      # the fallback.
+      heard: >-
+        {%- set d = device_id if device_id is defined and device_id is string else '' -%}
+        {%- if not d -%}
+          {%- set d = states.assist_satellite | selectattr('state', 'eq', 'processing')
+                | map(attribute='entity_id') | map('device_id') | select | first | default('') -%}
+        {%- endif -%}
+        {{- d -}}
+      # The add-on's Showing sensor on that device. Its id starts with whatever Home Assistant made of
+      # the device's area and name ("guest_bedroom_guest_bedroom_..."), so it is found, not built.
+      # With nothing heard, it is the sensor of the device whose name is the fallback.
+      found: >-
+        {%- set ns = namespace(e='') -%}
+        {%- if heard -%}
+          {%- set ns.e = device_entities(heard) | select('match', 'binary_sensor[.].+_browser_showing$')
+                | first | default('') -%}
+        {%- elif fallback -%}
+          {%- for e in states.binary_sensor | map(attribute='entity_id')
+                | select('match', 'binary_sensor[.].+_browser_showing$') -%}
+            {%- if not ns.e and (device_attr(e, 'name') | lower | regex_replace('[^a-z0-9]+', '_')
+                  | regex_replace('^_+|_+$', '')) == (fallback | lower | regex_replace('[^a-z0-9]+', '_')
+                  | regex_replace('^_+|_+$', '')) -%}
+              {%- set ns.e = e -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
+        {{- ns.e -}}
+      # (device_attr takes the sensor itself: this script's device_id field hides the device_id function.)
+      # The name its ESPHome actions go by (esphome.<name>_addon_command), made from the device's name
+      # the way TECHO5 makes it: lowercase letters and digits, anything else one "_". An area doesn't
+      # change it.
+      device: >-
+        {{ (device_attr(found, 'name') | lower | regex_replace('[^a-z0-9]+', '_')
+            | regex_replace('^_+|_+$', '')) if found else '' }}
+      here: "{{ device != '' and states(found) not in ['unknown', 'unavailable'] }}"
+      payload: >-
+        {%- if command == 'youtube' and search -%}
+          {{- {'search': search} -}}
+        {%- elif command == 'open' -%}
+          {{- {'page': page} -}}
+        {%- endif -%}
+    sequence:
+      - if: "{{ not here }}"
+        then:
+          - variables:
+              result:
+                text: The browser is not on this device.
+          - stop: ""
+            response_variable: result
+      - action: "esphome.{{ device }}_addon_command"
+        data:
+          addon: techo5-browser
+          command: "{{ command }}"
+          args: "{{ payload | to_json if payload else '' }}"
+        response_variable: result
+      - stop: ""
+        response_variable: result
