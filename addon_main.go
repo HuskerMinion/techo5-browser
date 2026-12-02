@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -39,6 +40,10 @@ func runner(base session.Config, restarts, rotate int) addon.Runner {
 
 // runAddon serves TECHO5's add-on API until ctx ends, reconnecting when the connection drops.
 func runAddon(ctx context.Context, base session.Config, restarts, rotate int) {
+	// A session killed with the add-on leaves its tmpfs folders behind, taking /tmp space (shared,
+	// 32 MB) until the next session: give them back now.
+	os.RemoveAll(base.CacheDir())
+	os.RemoveAll(base.ShmDir())
 	svc := &addon.Service{}
 	app := &addon.App{
 		Panel:    svc.Panel(),

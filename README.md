@@ -87,6 +87,11 @@ sentences win. To keep those with techo5-youtube, delete the `youtube_search` tr
   namespaces, which the devices' kernels don't have.
 - The add-on drives the page over Chromium's debugging pipe, not a network port.
 - Sound goes to TECHO5's sound socket through a small ALSA plugin, so TECHO5 sets the level.
+- Caches stay off the device's flash: Chromium's cache is in memory (8 MB on the Show 8 2nd gen,
+  4 MB on the others) and emptied each time, and its shader caches, metrics file and background
+  downloads are off. What stays on flash is the sign-in, settings and history. One cost: Chromium
+  no longer downloads its certificate revocation updates; the list it ships with is used until the
+  runtime is updated.
 
 For bench testing without TECHO5's API, flags such as `-url`, `-rotate` and `-stdin-commands` run the
 session directly (`techo5-browser -h` lists them all).

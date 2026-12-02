@@ -24,9 +24,20 @@ const DefaultURL = "https://www.youtube.com/tv"
 // (Tizen 5.5) YouTube showed "This device no longer fully supports YouTube".
 const TVUserAgent = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36"
 
-// DiskCacheBytes is Chromium's disk cache limit. The cache is in CacheDir, on tmpfs, never the
-// add-on's flash; /tmp is 32 MB on a Show and the shm shim's frame segments live there too.
-const DiskCacheBytes = 8 << 20
+// DiskCacheBytes is Chromium's disk cache limit (on DRM; FBDevDiskCacheBytes on a framebuffer). The
+// cache is in CacheDir, on tmpfs, never the add-on's flash; /tmp is 32 MB on a Show, and on a
+// framebuffer the shm shim's frame segments live there too.
+const (
+	DiskCacheBytes      = 8 << 20
+	FBDevDiskCacheBytes = 4 << 20
+)
+
+func (c Config) diskCacheBytes() int {
+	if c.Display.Kind == display.FBDev {
+		return FBDevDiskCacheBytes
+	}
+	return DiskCacheBytes
+}
 
 // Config is what a session is built from.
 type Config struct {
@@ -96,13 +107,14 @@ type Plan struct {
 	Remove     []string          // removed before starting, if there
 }
 
-// staleProfile are what 0.1.1 and earlier kept in the profile on flash: caches now in CacheDir or
+// staleProfile lists what 0.1.1 and earlier kept in the profile on flash: caches now in CacheDir or
 // not kept, and downloaded components. Removed at each start (nothing, once gone).
 var staleProfile = []string{
 	"Default/Cache", "Default/Code Cache", "Default/GPUCache", "Default/DawnWebGPUCache", "Default/DawnGraphiteCache",
 	"GPUPersistentCache", "GrShaderCache", "GraphiteDawnCache", "ShaderCache",
 	"component_crx_cache", "extensions_crx_cache", "CertificateRevocation", "OnDeviceHeadSuggestModel",
 	"ActorSafetyLists", "OptimizationHints", "hyphen-data", "ZxcvbnData",
+	"BrowserMetrics", "BrowserMetrics-spare.pma", "optimization_guide_model_store",
 }
 
 func (c Config) url() string {
@@ -151,14 +163,16 @@ func (c Config) rp(p ...string) string { return filepath.Join(append([]string{c.
 // Env is the environment shared by every process, sorted.
 func (c Config) Env() []string {
 	env := map[string]string{
-		"HOME":               filepath.Join(c.Data, "home"),
-		"PATH":               strings.Join([]string{c.rp("usr/bin"), c.rp("bin"), c.rp("usr/sbin"), c.rp("sbin")}, ":"),
-		"XDG_RUNTIME_DIR":    c.runDir(),
-		"XDG_CACHE_HOME":     filepath.Join(c.Data, "cache"),
-		"LIBGL_DRIVERS_PATH": c.rp("usr/lib/dri"),
-		"GBM_BACKENDS_PATH":  c.rp("usr/lib/gbm"),
-		"XKB_CONFIG_ROOT":    c.rp("usr/share/X11/xkb"),
-		"FONTCONFIG_FILE":    c.fontsConf(),
+		"HOME":            filepath.Join(c.Data, "home"),
+		"PATH":            strings.Join([]string{c.rp("usr/bin"), c.rp("bin"), c.rp("usr/sbin"), c.rp("sbin")}, ":"),
+		"XDG_RUNTIME_DIR": c.runDir(),
+		"XDG_CACHE_HOME":  filepath.Join(c.Data, "cache"),
+		// Mesa's own shader cache would go to XDG_CACHE_HOME, on flash, at up to 1 GB.
+		"MESA_SHADER_CACHE_DISABLE": "true",
+		"LIBGL_DRIVERS_PATH":        c.rp("usr/lib/dri"),
+		"GBM_BACKENDS_PATH":         c.rp("usr/lib/gbm"),
+		"XKB_CONFIG_ROOT":           c.rp("usr/share/X11/xkb"),
+		"FONTCONFIG_FILE":           c.fontsConf(),
 		// A fallback for anything the relocation missed; usr/lib/pulseaudio is libpulse's absolute RUNPATH.
 		"LD_LIBRARY_PATH": strings.Join([]string{c.rp("lib"), c.rp("usr/lib"), c.rp("usr/lib/pulseaudio")}, ":"),
 	}
@@ -199,11 +213,14 @@ func (c Config) ChromiumArgs() []string {
 		"--ozone-platform=" + ozone,
 		"--user-data-dir=" + filepath.Join(c.Data, "chromium"),
 		"--disk-cache-dir=" + c.CacheDir(),
-		"--disk-cache-size=" + strconv.Itoa(DiskCacheBytes),
+		"--disk-cache-size=" + strconv.Itoa(c.diskCacheBytes()),
 		// Kept off flash too: compiled GPU shaders, and the components Chromium would otherwise
 		// download and keep in the profile at each start (certificate lists, models, ~40 MB).
 		"--disable-gpu-shader-disk-cache",
 		"--disable-component-update",
+		// Histograms in memory, not a 4 MB file rewritten in the profile; no optimization-guide
+		// downloads (hints and models).
+		"--disable-features=PersistentHistograms,OptimizationHints,OptimizationGuideModelDownloading",
 		"--autoplay-policy=no-user-gesture-required",
 		"--password-store=basic",
 		"--disable-dev-shm-usage",

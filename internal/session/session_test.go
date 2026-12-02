@@ -23,6 +23,7 @@ func TestEnvGolden(t *testing.T) {
 		"LD_LIBRARY_PATH=/d/runtime/lib:/d/runtime/usr/lib:/d/runtime/usr/lib/pulseaudio",
 		"LIBGL_DRIVERS_PATH=/d/runtime/usr/lib/dri",
 		"LIBSEAT_BACKEND=noop",
+		"MESA_SHADER_CACHE_DISABLE=true",
 		"MOZ_ENABLE_WAYLAND=1",
 		"PATH=/d/runtime/usr/bin:/d/runtime/bin:/d/runtime/usr/sbin:/d/runtime/sbin",
 		"WLR_LIBINPUT_NO_DEVICES=1",
@@ -46,7 +47,7 @@ func TestDRMPlan(t *testing.T) {
 	want := []string{
 		"/d/runtime/usr/bin/cage", "-d", "--", "/d/runtime/usr/lib/chromium/chromium",
 		"--no-sandbox", "--kiosk", "--no-first-run", "--ozone-platform=wayland",
-		"--user-data-dir=/d/chromium", "--disk-cache-dir=/tmp/techo5-browser-cache-0", "--disk-cache-size=8388608", "--disable-gpu-shader-disk-cache", "--disable-component-update",
+		"--user-data-dir=/d/chromium", "--disk-cache-dir=/tmp/techo5-browser-cache-0", "--disk-cache-size=8388608", "--disable-gpu-shader-disk-cache", "--disable-component-update", "--disable-features=PersistentHistograms,OptimizationHints,OptimizationGuideModelDownloading",
 		"--autoplay-policy=no-user-gesture-required", "--password-store=basic", "--disable-dev-shm-usage",
 		"--noerrdialogs", "--disable-infobars", "--remote-debugging-pipe",
 		"--user-agent=" + TVUserAgent, "--app=https://www.youtube.com/tv",
@@ -84,7 +85,7 @@ func TestFBPlan(t *testing.T) {
 	want := []string{
 		"/d/runtime/usr/lib/chromium/chromium",
 		"--no-sandbox", "--kiosk", "--no-first-run", "--ozone-platform=x11",
-		"--user-data-dir=/d/chromium", "--disk-cache-dir=/tmp/techo5-browser-cache-0", "--disk-cache-size=8388608", "--disable-gpu-shader-disk-cache", "--disable-component-update",
+		"--user-data-dir=/d/chromium", "--disk-cache-dir=/tmp/techo5-browser-cache-0", "--disk-cache-size=4194304", "--disable-gpu-shader-disk-cache", "--disable-component-update", "--disable-features=PersistentHistograms,OptimizationHints,OptimizationGuideModelDownloading",
 		"--autoplay-policy=no-user-gesture-required", "--password-store=basic", "--disable-dev-shm-usage",
 		"--noerrdialogs", "--disable-infobars", "--remote-debugging-pipe", "--window-position=0,0", "--window-size=1024,600",
 		"--app=https://example.org/x",
@@ -343,6 +344,24 @@ func TestAudioSocket(t *testing.T) {
 		}
 		if strings.Contains(ASoundRC(c), "evil") || strings.Contains(ASoundRC(c), "techo5 {") {
 			t.Errorf("audio socket %q reached .asoundrc", bad)
+		}
+	}
+}
+
+// Build removes the caches and downloads 0.1.1 and earlier kept in the profile, never the sign-in.
+func TestStaleProfileRemoved(t *testing.T) {
+	p, err := Build(Config{Root: "/d/runtime", Data: "/d", Display: display.Info{Kind: display.DRM, Device: "/dev/dri/card0", Width: 800, Height: 1280}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(p.Remove, "/d/chromium/Default/Cache") || !slices.Contains(p.Remove, "/d/chromium/BrowserMetrics-spare.pma") {
+		t.Fatalf("remove %q", p.Remove)
+	}
+	for _, r := range p.Remove {
+		for _, keep := range []string{"Network", "Cookies", "Local Storage", "IndexedDB", "Preferences", "Local State", "Login Data"} {
+			if strings.Contains(r, keep) {
+				t.Fatalf("would remove %q", r)
+			}
 		}
 	}
 }

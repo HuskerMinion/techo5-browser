@@ -102,8 +102,11 @@ int shmget(key_t key, size_t size, int flags) {
 				continue;
 			return -1;
 		}
-		if (ftruncate(fd, (off_t)size) < 0) {
-			int e = errno;
+		// Allocated now, not on first write: tmpfs is small and shared, and a full one would otherwise
+		// kill Xorg or Chromium with SIGBUS mid-frame; this way the segment is refused (ENOSPC).
+		int fe = ftruncate(fd, (off_t)size) < 0 ? errno : posix_fallocate(fd, 0, (off_t)size);
+		if (fe != 0) {
+			int e = fe;
 			close(fd);
 			unlink(path);
 			errno = e;
