@@ -69,6 +69,11 @@ device:
 - "show the cameras on the screen", "open recipes in the browser", "show the cameras page"
 - "go back", "close the browser"
 
+If you also use [techo5-youtube](https://github.com/HuskerMinion/techo5-youtube)'s Home Assistant files,
+both answer "play ... on YouTube", "search YouTube for ..." and "find ... on YouTube", and the browser's
+sentences win. To keep those with techo5-youtube, delete the `youtube_search` trigger from
+`techo5_browser.yaml` (the file's header says where).
+
 ## How it runs
 
 - The runtime is Chromium, cage, Xorg, Mesa and fonts from Alpine's aarch64 packages. They are

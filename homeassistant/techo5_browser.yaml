@@ -17,6 +17,11 @@
 #   "go back", "close the browser", "close YouTube"
 # Swiping down from the top edge of the screen always gives the device back, as does the wake word.
 #
+# Using techo5-youtube's Home Assistant files too? Both answer "play {x} on YouTube", "search YouTube
+# for {x}" and "find {x} on YouTube", and this file's sentences win, so the browser would quietly take
+# them over. To keep those with techo5-youtube, delete the trigger with id: youtube_search below;
+# "open YouTube" still opens it in the browser.
+#
 # A page's sentences end in "on the screen", "in the browser" or "page" on purpose: a bare "open
 # {anything}" would also catch Home Assistant's own "open the garage door".
 #
