@@ -1,6 +1,6 @@
 {
   "id": "techo5-browser",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "command": [
     "techo5-browser"
   ],

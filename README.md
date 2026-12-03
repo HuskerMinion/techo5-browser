@@ -43,6 +43,13 @@ In a page, swipe right from the left edge to go back (YouTube's own Back in its 
 YouTube's TV app is made for a remote, so there a swipe moves between rows and videos (as its arrow
 keys would) and a tap chooses.
 
+A Bluetooth keyboard works too, with TECHO5 v1.6.61 or later: pair it on the device (TECHO5's
+Bluetooth pairing) and it types into pages, with the arrow keys and Enter moving around YouTube's TV
+app. A mouse built into the keyboard moves a pointer. Tried on the Show 8 2nd gen and the Show 5 2nd
+gen (on the Show 5 and the Show 8 1st gen, a keyboard that pairs over classic Bluetooth needs a boot
+image with TECHO5's Bluetooth input driver; see TECHO5's docs/install.md). YouTube's TV search takes
+some letters (E and H) as moves on its own on-screen keyboard rather than typing them.
+
 Sound goes through TECHO5, so the device's volume and quiet hours apply.
 
 ## Home Assistant and voice
