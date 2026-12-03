@@ -32,3 +32,9 @@ var ALSAPlugin string
 //
 //go:embed vinput
 var VInput string
+
+// VInputX is vinput-x: lent Bluetooth keyboards and mice passed to Xorg through XTEST, for a
+// framebuffer session (see shim/vinput-x.c). It is run through the runtime's loader.
+//
+//go:embed vinput-x
+var VInputX string

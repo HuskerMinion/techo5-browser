@@ -174,7 +174,7 @@ func leaseDisplay(l addon.Lease, detected display.Info, rotate int) display.Info
 func startInputs(c session.Config, paths []string) (io.WriteCloser, error) {
 	argv, env, ok := c.InputsCommand(paths)
 	if !ok {
-		return nil, errors.New("keyboards work only on a DRM display so far")
+		return nil, errors.New("this display takes no keyboards")
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = env

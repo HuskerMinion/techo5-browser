@@ -146,16 +146,20 @@ func (c Config) xkbShim() string    { return filepath.Join(c.Data, "xkbdir.so") 
 func (c Config) shmShim() string    { return filepath.Join(c.Data, "sysvshm.so") }
 func (c Config) rotateShim() string { return filepath.Join(c.Data, "rotate.so") }
 func (c Config) alsaPlugin() string { return filepath.Join(c.Data, "libasound_module_pcm_techo5.so") }
+func (c Config) vinputX() string    { return filepath.Join(c.Data, "vinput-x") }
 func (c Config) vinput() string     { return filepath.Join(c.Data, "vinput") }
 
-// InputsCommand is vinput's command line and environment for the lent devices' paths, for a running
-// DRM session (cage). A framebuffer session (Xorg) has none yet: ok is false.
+// InputsCommand is the command line and environment that pass the lent devices to a running session:
+// vinput into cage on DRM, vinput-x into Xorg on a framebuffer. ok is false for neither yet: ok is false.
 func (c Config) InputsCommand(paths []string) (argv, env []string, ok bool) {
-	if c.Display.Kind != display.DRM {
-		return nil, nil, false
+	loader := []string{runtime.Loader(c.Root), "--library-path", runtime.LibPath(c.Root)}
+	switch c.Display.Kind {
+	case display.DRM:
+		return append(append(loader, c.vinput()), paths...), append(c.Env(), "WAYLAND_DISPLAY=wayland-0"), true
+	case display.FBDev:
+		return append(append(loader, c.vinputX()), paths...), c.Env(), true // Env has DISPLAY
 	}
-	argv = append([]string{runtime.Loader(c.Root), "--library-path", runtime.LibPath(c.Root), c.vinput()}, paths...)
-	return argv, append(c.Env(), "WAYLAND_DISPLAY=wayland-0"), true
+	return nil, nil, false
 }
 
 // pageGain says whether the page sets the level: GainInPage, unless TECHO5 takes the sound.
@@ -323,6 +327,7 @@ func Build(c Config) (Plan, error) {
 			}}
 		}
 	case display.FBDev:
+		p.Files[c.vinputX()] = xkbshim.VInputX // run through the loader: no execute bit needed
 		p.Files[c.xorgConf()] = XorgConf(c)
 		p.Files[c.xkbShim()] = xkbshim.SO
 		preload := c.xkbShim()
