@@ -119,6 +119,11 @@ static int keyboard(void) {
 	return 0;
 }
 
+// held is each device's keys and mouse buttons down now, so that a device that goes (asleep,
+// disconnected, released) or vinput ending lets go of them instead of leaving them held.
+static unsigned char held[MAXDEV + 2][BTN_MISC / 8];
+static unsigned char held_btn[MAXDEV + 2];
+
 static void key(uint16_t code, int value) {
 	if (kbd == NULL || value == 2) { // 2 is the kernel's auto-repeat: the client repeats
 		return;
@@ -139,6 +144,23 @@ static void key(uint16_t code, int value) {
 
 // mouse passes one event of a mouse node; frame says a SYN_REPORT ends a group.
 static int pending;
+
+// release lets go of what device i holds.
+static void release(int i) {
+	for (int c = 0; c < BTN_MISC; c++) {
+		if (held[i][c / 8] & (1 << (c % 8))) {
+			key((uint16_t)c, 0);
+		}
+	}
+	memset(held[i], 0, sizeof held[i]);
+	for (int b = 0; b < 8; b++) {
+		if (ptr != NULL && (held_btn[i] & (1 << b))) {
+			zwlr_virtual_pointer_v1_button(ptr, now_ms(), BTN_LEFT + b, WL_POINTER_BUTTON_STATE_RELEASED);
+			zwlr_virtual_pointer_v1_frame(ptr);
+		}
+	}
+	held_btn[i] = 0;
+}
 
 static void mouse(const struct input_event *e) {
 	if (ptr == NULL) {
@@ -168,6 +190,7 @@ static void mouse(const struct input_event *e) {
 	} else if (e->type == EV_KEY && e->code >= BTN_LEFT && e->code <= BTN_TASK && e->value != 2) {
 		zwlr_virtual_pointer_v1_button(ptr, t, e->code, e->value ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED);
 		pending = 1;
+		return;
 	} else if (e->type == EV_SYN && e->code == SYN_REPORT && pending) {
 		zwlr_virtual_pointer_v1_frame(ptr);
 		pending = 0;
@@ -252,6 +275,7 @@ int main(int argc, char **argv) {
 				continue;
 			}
 			if (r <= 0) { // ENODEV: released or disconnected
+				release(i);
 				close(pf[i].fd);
 				pf[i].fd = -1;
 				continue;
@@ -259,11 +283,25 @@ int main(int argc, char **argv) {
 			for (size_t j = 0; j < (size_t)r / sizeof ev[0]; j++) {
 				const struct input_event *e = &ev[j];
 				if (e->type == EV_KEY && e->code < BTN_MISC && (kinds[i] & KIND_KEYS)) {
+					if (e->value == 1) {
+						held[i][e->code / 8] |= 1 << (e->code % 8);
+					} else if (e->value == 0) {
+						held[i][e->code / 8] &= ~(1 << (e->code % 8));
+					}
 					key(e->code, e->value);
 				} else if (kinds[i] & KIND_MOUSE) {
+					if (e->type == EV_KEY && e->code >= BTN_LEFT && e->code <= BTN_TASK && e->value != 2) {
+						unsigned char m = 1 << (e->code - BTN_LEFT);
+						held_btn[i] = e->value ? held_btn[i] | m : held_btn[i] & ~m;
+					}
 					mouse(e);
 				}
 			}
+		}
+	}
+	for (int i = 1; i < n; i++) {
+		if (i != wl) {
+			release(i);
 		}
 	}
 	if (kbd != NULL) {

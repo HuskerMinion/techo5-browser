@@ -52,6 +52,33 @@ static int kind(int fd) {
 	return k;
 }
 
+// held is each device's keys and mouse buttons down now, so that a device that goes (asleep,
+// disconnected, released) or vinput-x ending lets go of them: Xorg would repeat a key left down.
+static unsigned char held[MAXDEV + 2][BTN_MISC / 8];
+static unsigned char held_btn[MAXDEV + 2];
+
+static void release(Display *d, int i) {
+	for (int c = 0; c < BTN_MISC; c++) {
+		if (held[i][c / 8] & (1 << (c % 8))) {
+			XTestFakeKeyEvent(d, c + 8, False, CurrentTime);
+		}
+	}
+	memset(held[i], 0, sizeof held[i]);
+	for (int b = 0; b < 3; b++) {
+		if (held_btn[i] & (1 << b)) {
+			XTestFakeButtonEvent(d, b + 1, False, CurrentTime);
+		}
+	}
+	held_btn[i] = 0;
+}
+
+// ignore keeps an X error (a key code the server has no key for) from ending vinput-x, as Xlib's
+// default handler would.
+static int ignore(Display *d, XErrorEvent *e) {
+	(void)d, (void)e;
+	return 0;
+}
+
 static void click(Display *d, unsigned b) {
 	XTestFakeButtonEvent(d, b, True, CurrentTime);
 	XTestFakeButtonEvent(d, b, False, CurrentTime);
@@ -86,6 +113,7 @@ int main(int argc, char **argv) {
 		fprintf(stderr, "vinput-x: no display\n");
 		return 1;
 	}
+	XSetErrorHandler(ignore);
 	int ev, er, maj, min;
 	if (!XTestQueryExtension(d, &ev, &er, &maj, &min)) {
 		fprintf(stderr, "vinput-x: the display has no XTEST\n");
@@ -125,6 +153,7 @@ int main(int argc, char **argv) {
 				continue;
 			}
 			if (r <= 0) { // ENODEV: released or disconnected
+				release(d, i);
 				close(pf[i].fd);
 				pf[i].fd = -1;
 				continue;
@@ -132,7 +161,13 @@ int main(int argc, char **argv) {
 			for (size_t j = 0; j < (size_t)r / sizeof evs[0]; j++) {
 				const struct input_event *e = &evs[j];
 				if (e->type == EV_KEY && e->code < BTN_MISC && (kinds[i] & KIND_KEYS)) {
-					if (e->value != 2) { // 2 is the kernel's auto-repeat: the server repeats
+					// 2 is the kernel's auto-repeat: the server repeats. X key codes end at 255.
+					if (e->value != 2 && e->code + 8 <= 255) {
+						if (e->value) {
+							held[i][e->code / 8] |= 1 << (e->code % 8);
+						} else {
+							held[i][e->code / 8] &= ~(1 << (e->code % 8));
+						}
 						XTestFakeKeyEvent(d, e->code + 8, e->value ? True : False, CurrentTime);
 					}
 				} else if (!(kinds[i] & KIND_MOUSE)) {
@@ -152,12 +187,18 @@ int main(int argc, char **argv) {
 				} else if (e->type == EV_KEY && e->value != 2 &&
 					   (e->code == BTN_LEFT || e->code == BTN_MIDDLE || e->code == BTN_RIGHT)) {
 					unsigned b = e->code == BTN_LEFT ? 1 : e->code == BTN_MIDDLE ? 2 : 3;
+					held_btn[i] = e->value ? held_btn[i] | (1 << (b - 1)) : held_btn[i] & ~(1 << (b - 1));
 					XTestFakeButtonEvent(d, b, e->value ? True : False, CurrentTime);
 				} else if (e->type == EV_SYN && e->code == SYN_REPORT && (dx || dy)) {
 					XTestFakeRelativeMotionEvent(d, dx, dy, CurrentTime);
 					dx = dy = 0;
 				}
 			}
+		}
+	}
+	for (int i = 1; i < n; i++) {
+		if (i != xi) {
+			release(d, i);
 		}
 	}
 	XCloseDisplay(d);

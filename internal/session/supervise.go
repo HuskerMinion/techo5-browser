@@ -52,6 +52,11 @@ func WritePlan(p Plan) error {
 		}
 	}
 	for path, body := range p.Files {
+		// The same files come out of each start: one already there as it should be is not written
+		// again, so a start writes almost nothing to flash.
+		if old, err := os.ReadFile(path); err == nil && string(old) == body {
+			continue
+		}
 		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 			return err
 		}

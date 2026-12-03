@@ -150,7 +150,7 @@ func (c Config) vinputX() string    { return filepath.Join(c.Data, "vinput-x") }
 func (c Config) vinput() string     { return filepath.Join(c.Data, "vinput") }
 
 // InputsCommand is the command line and environment that pass the lent devices to a running session:
-// vinput into cage on DRM, vinput-x into Xorg on a framebuffer. ok is false for neither yet: ok is false.
+// vinput into cage on DRM, vinput-x into Xorg on a framebuffer; ok is false for any other display.
 func (c Config) InputsCommand(paths []string) (argv, env []string, ok bool) {
 	loader := []string{runtime.Loader(c.Root), "--library-path", runtime.LibPath(c.Root)}
 	switch c.Display.Kind {
