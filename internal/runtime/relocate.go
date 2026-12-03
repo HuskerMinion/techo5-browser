@@ -132,6 +132,9 @@ func Relocate(ctx context.Context, root string, run Runner) (int, error) {
 		}
 		rp := runPath(root, rpathOf(f))
 		if err := run(ctx, PatchelfCommand(root, f, rp), nil); err != nil {
+			if ctx.Err() != nil {
+				return 0, ctx.Err() // stopping: not a patchelf failure to work around
+			}
 			// patchelf holds the whole file in memory twice over; Chromium's does not fit on a 1 GB
 			// Show. Setting the interpreter alone needs none, and those Shows have no GPU for the
 			// rpath to matter.

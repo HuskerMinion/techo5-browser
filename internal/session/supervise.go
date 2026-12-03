@@ -178,6 +178,11 @@ func (s *Supervisor) start(p Proc) (*proc, error) {
 	if len(p.Argv) == 0 {
 		return nil, errors.New("session: empty command")
 	}
+	if p.Ready != "" {
+		// A socket left by a session that did not end cleanly (a crash, a power cut) would pass
+		// for this one's before it is listening.
+		os.Remove(p.Ready)
+	}
 	cmd := exec.Command(p.Argv[0], p.Argv[1:]...)
 	cmd.Env = p.Env
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr

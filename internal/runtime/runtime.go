@@ -120,6 +120,9 @@ func (m *Manager) Install(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err // stopped part way: never marked installed
+	}
 	os.RemoveAll(m.bootstrap())
 	os.RemoveAll(filepath.Join(m.Data, "dl"))
 	if err := os.WriteFile(filepath.Join(m.Root(), markerName), []byte(Version+"\n"), 0o644); err != nil {

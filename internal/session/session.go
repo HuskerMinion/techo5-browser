@@ -355,7 +355,7 @@ func Build(c Config) (Plan, error) {
 		p.Background = []Proc{{
 			Name: "Xorg",
 			Argv: []string{
-				c.rp("usr/libexec/Xorg"), ":0", "-config", c.xorgConf(), "-logfile", filepath.Join(c.Data, "Xorg.log"),
+				c.rp("usr/libexec/Xorg"), ":0", "-config", c.xorgConf(), "-logfile", filepath.Join(c.CacheDir(), "Xorg.log"),
 				"-nolisten", "tcp", "-noreset", "-novtswitch", "-sharevts", "-nocursor", "-xkbdir", c.rp("usr/share/X11/xkb"),
 			},
 			Env:   xenv, // the shim points Xorg's keymap compiler at the runtime's
