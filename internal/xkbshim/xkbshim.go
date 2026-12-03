@@ -26,3 +26,9 @@ var Rotate string
 //
 //go:embed libasound_module_pcm_techo5.so
 var ALSAPlugin string
+
+// VInput is vinput: lent Bluetooth keyboards and mice passed to cage's virtual keyboard and pointer
+// (see shim/vinput.c). It is run through the runtime's loader.
+//
+//go:embed vinput
+var VInput string

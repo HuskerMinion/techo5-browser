@@ -3,9 +3,11 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -49,6 +51,7 @@ func runAddon(ctx context.Context, base session.Config, restarts, rotate int) {
 		Panel:    svc.Panel(),
 		Run:      runner(base, restarts, rotate),
 		OnChange: func(showing bool, title string) { svc.Publish(showing, title) },
+		Inputs:   func(paths []string) (io.WriteCloser, error) { return startInputs(base, paths) },
 	}
 	svc.App = app
 	for ctx.Err() == nil {
@@ -164,4 +167,25 @@ func leaseDisplay(l addon.Lease, detected display.Info, rotate int) display.Info
 			"width", info.Width, "height", info.Height, "rotation", info.Rotation)
 	}
 	return info
+}
+
+// startInputs starts vinput on the lent devices in the running session; it ends when its input is
+// closed or the display goes.
+func startInputs(c session.Config, paths []string) (io.WriteCloser, error) {
+	argv, env, ok := c.InputsCommand(paths)
+	if !ok {
+		return nil, errors.New("keyboards work only on a DRM display so far")
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = env
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	w, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	go cmd.Wait()
+	return w, nil
 }

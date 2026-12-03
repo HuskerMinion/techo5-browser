@@ -157,6 +157,13 @@ func (s *Service) Serve(ctx context.Context, c *addonapi.Client) {
 					}
 				}
 			}
+		case addonapi.EventPanelInput:
+			// Keyboards and mice TECHO5 lends come and go: vinput starts again with the new list.
+			var in addonapi.PanelInputs
+			if ev.Decode(&in) == nil {
+				logInputs("browser: keyboards changed", in.Inputs)
+				s.App.SetInputs(in.Inputs)
+			}
 		case addonapi.EventPanelKey:
 			var k PanelKey
 			if ev.Decode(&k) == nil && k.Key == addonapi.PanelKeyBack {
@@ -353,4 +360,13 @@ func couldNot(err error) string {
 	}
 	slog.Warn("browser: command failed", "err", err)
 	return "The browser couldn't do that."
+}
+
+// logInputs logs the input devices TECHO5 lends: their names and kinds, not their paths.
+func logInputs(msg string, in []addonapi.PanelInput) {
+	names := make([]string, 0, len(in))
+	for _, i := range in {
+		names = append(names, i.Name+" ("+i.Kind+")")
+	}
+	slog.Info(msg, "count", len(in), "devices", names)
 }

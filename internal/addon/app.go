@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -31,19 +32,24 @@ type App struct {
 	OnChange func(showing bool, title string)
 	// PageWait is how long a command waits for a starting browser's page; 30 seconds if zero.
 	PageWait time.Duration
+	// Inputs starts vinput on lent devices' paths in the running session and returns its standard
+	// input (closing it ends vinput); lent keyboards and mice are not used if nil.
+	Inputs func(paths []string) (io.WriteCloser, error)
 
 	mu      sync.Mutex
 	running bool
 	stop    context.CancelFunc
 	ended   chan struct{}
 	page    *cdp.Page
-	ready   chan struct{} // closed when page is set, for each browser start
-	down    bool          // a finger is on the screen
-	edge    bool          // and it went down at the left edge (the Back gesture, see EdgeZone)
-	from    PanelTouch    // where it went down
-	tv      bool          // and the page was YouTube's TV app (see SwipeStep)
-	anchor  PanelTouch    // the point the next arrow key is measured from: where it went down, moved on by SwipeStep for each key
-	swiped  bool          // and it has moved beyond TapSlop
+	ready   chan struct{}  // closed when page is set, for each browser start
+	down    bool           // a finger is on the screen
+	edge    bool           // and it went down at the left edge (the Back gesture, see EdgeZone)
+	from    PanelTouch     // where it went down
+	tv      bool           // and the page was YouTube's TV app (see SwipeStep)
+	anchor  PanelTouch     // the point the next arrow key is measured from: where it went down, moved on by SwipeStep for each key
+	swiped  bool           // and it has moved beyond TapSlop
+	inputs  []string       // the lent input devices' paths (inputs.go)
+	vin     io.WriteCloser // vinput's input, while it runs
 }
 
 // ErrNotShowing is returned for what needs the browser on the screen.
@@ -68,6 +74,7 @@ func (a *App) Show(ctx context.Context, u string) error {
 		}
 		runCtx, stop := context.WithCancel(context.Background())
 		a.running, a.stop, a.ended, a.page, a.ready = true, stop, make(chan struct{}), nil, make(chan struct{})
+		a.inputs = inputPaths(lease.Inputs)
 		ended := a.ended
 		a.mu.Unlock()
 		a.changed(true, "")
@@ -107,6 +114,8 @@ func (a *App) run(ctx context.Context, lease Lease, u string, ended chan struct{
 	// and takes it afresh: TECHO5's release is the add-on's, and would end a lease taken before it.
 	a.mu.Lock()
 	a.page = nil
+	a.closeInputsLocked()
+	a.inputs = nil
 	rctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	if err := a.Panel.Release(rctx); err != nil {
 		slog.Debug("browser: panel.release", "err", err)
@@ -130,6 +139,7 @@ func (a *App) control(c *cdp.Conn) {
 	default:
 	}
 	close(a.ready)
+	a.startInputsLocked() // Chromium answers: cage is up
 	a.mu.Unlock()
 	go a.follow(c)
 }
