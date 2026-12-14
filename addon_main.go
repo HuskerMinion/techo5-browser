@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -32,7 +33,7 @@ func runner(base session.Config, restarts, rotate, maxHeight int) addon.Runner {
 		c.URL = u
 		c.AudioSocket = lease.AudioSocket
 		c.Display = leaseDisplay(lease, base.Display, rotate)
-		c.MaxVideoHeight = videoCap(maxHeight, c.Display)
+		c.MaxVideoHeight = videoCap(maxHeight, c.Display, runtime.NumCPU())
 		plan, err := session.Build(c)
 		if err != nil {
 			return err

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	goruntime "runtime"
 	"syscall"
 
 	"github.com/HuskerMinion/techo5-browser/internal/display"
@@ -36,7 +37,7 @@ func main() {
 		reinstall   = flag.Bool("reinstall", false, "wipe and install the runtime again")
 		restarts    = flag.Int("max-restarts", 3, "how often the browser is restarted after a crash")
 		preferH264  = flag.Bool("prefer-h264", true, "make pages send H.264 video rather than VP9 or AV1, which cost more CPU to decode")
-		maxHeight   = flag.Int("max-video-height", -1, "the tallest video offered, in lines, and no more than 30 frames a second; 0 is no cap (default: 720 on a screen 1280 or more wide, else 480)")
+		maxHeight   = flag.Int("max-video-height", -1, "the tallest video offered, in lines, and no more than 30 frames a second; 0 is no cap (default: 720 on a screen 1280 or more wide, else 480; none on DRM with more than four cores)")
 		alsaDev     = flag.String("alsa-device", "hw:0,0", "the playback device for the browser's sound (hw:0,23 on an Echo Spot)")
 		shmShim     = flag.String("shm-shim", "auto", "System V shared memory for Chromium and Xorg from a preloaded shim: on, off, or auto (on a framebuffer when the kernel has none)")
 		gainIn      = flag.String("gain-in", "auto", "where the sound level is applied: alsa, page, or auto (page on a framebuffer, whose vendor audio drivers run ALSA plugins at no real pace; alsa on DRM)")
@@ -104,7 +105,7 @@ func main() {
 	base := session.Config{
 		Root: rt.Root(), Data: *dataDir, URL: *startURL, UserAgent: *userAgent,
 		Display: info, UID: os.Getuid(), GID: os.Getgid(), VolumeDB: *volumeDB, ALSADevice: *alsaDev, PreferH264: *preferH264,
-		MaxVideoHeight: videoCap(*maxHeight, info), ExtraArgs: chromeFlags, GainInPage: gainInPage(*gainIn, info.Kind), PinVideo: info.Kind == display.FBDev,
+		MaxVideoHeight: videoCap(*maxHeight, info, goruntime.NumCPU()), ExtraArgs: chromeFlags, GainInPage: gainInPage(*gainIn, info.Kind), PinVideo: info.Kind == display.FBDev,
 		ShmShim: useShmShim(*shmShim, info.Kind), RotateCheck: *rotateCheck, AudioSocket: *audioSock,
 	}
 	if *stdinCmds {
@@ -133,12 +134,16 @@ func main() {
 }
 
 // videoCap is the -max-video-height to use: as given, or by default the stream whose width matches
-// the screen (720p, 1280 wide, on a 1280-wide screen; else 480p), so it can be drawn 1:1. On DRM too:
-// Chromium decodes every frame in software on these devices, GPU or not, and on a Show 5 2nd gen
-// (DRM, 960x480) an uncapped YouTube took all four cores and starved the speaker (2026-12-14).
-func videoCap(flagValue int, info display.Info) int {
+// the screen (720p, 1280 wide, on a 1280-wide screen; else 480p), so it can be drawn 1:1. On DRM too
+// where there are no more than four cores: Chromium decodes every frame in software, GPU or not, and on
+// a Show 5 2nd gen (DRM, 960x480, four A53s) an uncapped YouTube took every core (2026-12-14). A DRM
+// board with more cores (the Show 8 2nd gen's eight) keeps full-rate video, 60 frames a second included.
+func videoCap(flagValue int, info display.Info, cores int) int {
 	if flagValue >= 0 {
 		return flagValue
+	}
+	if info.Kind == display.DRM && cores > 4 {
+		return 0
 	}
 	if w, _ := info.Visible(); w >= 1280 {
 		return 720
