@@ -108,13 +108,13 @@ func main() {
 		ShmShim: useShmShim(*shmShim, info.Kind), RotateCheck: *rotateCheck, AudioSocket: *audioSock,
 	}
 	if *stdinCmds {
-		benchCommands(ctx, base, *restarts, os.Stdin)
+		benchCommands(ctx, base, *restarts, *maxHeight, os.Stdin)
 		return
 	}
 	if os.Getenv(addonapi.EnvSocket) != "" {
 		// Started by TECHO5 as an add-on: the browser opens on a command or a tap, on the screen
 		// TECHO5 lends it.
-		runAddon(ctx, base, *restarts, *rotate)
+		runAddon(ctx, base, *restarts, *rotate, *maxHeight)
 		return
 	}
 

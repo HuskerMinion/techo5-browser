@@ -24,13 +24,15 @@ import (
 const stopGrace = 400 * time.Millisecond
 
 // runner runs the browser session for a lease, on the display the lease names. rotate is the -rotate
-// flag: display.Auto takes the lease's rotation, anything else overrides it.
-func runner(base session.Config, restarts, rotate int) addon.Runner {
+// flag: display.Auto takes the lease's rotation, anything else overrides it. maxHeight is the
+// -max-video-height flag, worked out again for the lease's display (videoCap).
+func runner(base session.Config, restarts, rotate, maxHeight int) addon.Runner {
 	return func(ctx context.Context, lease addon.Lease, u string, onControl func(*cdp.Conn)) error {
 		c := base
 		c.URL = u
 		c.AudioSocket = lease.AudioSocket
 		c.Display = leaseDisplay(lease, base.Display, rotate)
+		c.MaxVideoHeight = videoCap(maxHeight, c.Display)
 		plan, err := session.Build(c)
 		if err != nil {
 			return err
@@ -41,7 +43,7 @@ func runner(base session.Config, restarts, rotate int) addon.Runner {
 }
 
 // runAddon serves TECHO5's add-on API until ctx ends, reconnecting when the connection drops.
-func runAddon(ctx context.Context, base session.Config, restarts, rotate int) {
+func runAddon(ctx context.Context, base session.Config, restarts, rotate, maxHeight int) {
 	// A session killed with the add-on leaves its tmpfs folders behind, taking /tmp space (shared,
 	// 32 MB) until the next session: give them back now.
 	os.RemoveAll(base.CacheDir())
@@ -49,7 +51,7 @@ func runAddon(ctx context.Context, base session.Config, restarts, rotate int) {
 	svc := &addon.Service{}
 	app := &addon.App{
 		Panel:    svc.Panel(),
-		Run:      runner(base, restarts, rotate),
+		Run:      runner(base, restarts, rotate, maxHeight),
 		OnChange: func(showing bool, title string) { svc.Publish(showing, title) },
 		Inputs:   func(paths []string) (io.WriteCloser, error) { return startInputs(base, paths) },
 	}
@@ -84,10 +86,10 @@ func (benchPanel) Release(context.Context) error { return nil }
 
 // benchCommands runs the add-on's commands from lines of r, as Home Assistant would send them, and
 // logs each answer. Bench testing only.
-func benchCommands(ctx context.Context, base session.Config, restarts int, r io.Reader) {
+func benchCommands(ctx context.Context, base session.Config, restarts, maxHeight int, r io.Reader) {
 	app := &addon.App{
 		Panel: benchPanel{audioSocket: base.AudioSocket},
-		Run:   runner(base, restarts, display.Auto),
+		Run:   runner(base, restarts, display.Auto, maxHeight),
 		OnChange: func(showing bool, title string) {
 			slog.Info("browser: bench state", "showing", showing, "title", title)
 		},

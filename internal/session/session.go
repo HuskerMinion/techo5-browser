@@ -411,7 +411,7 @@ func PageScript(c Config) string {
 		"  const pinVideo = " + strconv.FormatBool(c.PinVideo) + ";\n" + pageScriptBody
 }
 
-const pageScriptBody = `  const costly = preferH264 ? /vp0?8|vp0?9|av0?1/i : /^$/;
+const pageScriptBody = `  const costly = preferH264 ? /vp0?8|vp0?9|av0?1/i : /(?!)/; // (?!) matches nothing, not even ""
   const param = (type, name) => {
     const m = new RegExp("(?:^|;)\\s*" + name + "\\s*=\\s*([0-9.]+)", "i").exec(type);
     return m ? parseFloat(m[1]) : 0;
