@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	goruntime "runtime"
 	"syscall"
 
 	"github.com/HuskerMinion/techo5-browser/internal/display"
@@ -105,7 +104,7 @@ func main() {
 	base := session.Config{
 		Root: rt.Root(), Data: *dataDir, URL: *startURL, UserAgent: *userAgent,
 		Display: info, UID: os.Getuid(), GID: os.Getgid(), VolumeDB: *volumeDB, ALSADevice: *alsaDev, PreferH264: *preferH264,
-		MaxVideoHeight: videoCap(*maxHeight, info, goruntime.NumCPU()), ExtraArgs: chromeFlags, GainInPage: gainInPage(*gainIn, info.Kind), PinVideo: info.Kind == display.FBDev,
+		MaxVideoHeight: videoCap(*maxHeight, info, boardCores()), ExtraArgs: chromeFlags, GainInPage: gainInPage(*gainIn, info.Kind), PinVideo: info.Kind == display.FBDev,
 		ShmShim: useShmShim(*shmShim, info.Kind), RotateCheck: *rotateCheck, AudioSocket: *audioSock,
 	}
 	if *stdinCmds {
