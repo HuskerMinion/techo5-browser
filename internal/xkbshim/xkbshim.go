@@ -38,3 +38,10 @@ var VInput string
 //
 //go:embed vinput-x
 var VInputX string
+
+// CageRot is cagerot.so, preloaded into cage on a rotated DRM panel: it keeps the output's rotation
+// in every commit, so the picture stays turned when TECHO5 gives the screen back after hardware
+// video (see shim/cagerot.c).
+//
+//go:embed cagerot.so
+var CageRot string

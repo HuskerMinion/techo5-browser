@@ -32,7 +32,7 @@ func main() {
 		startURL    = flag.String("url", session.DefaultURL, "the page to open")
 		userAgent   = flag.String("user-agent", "", "the user agent (default: a TV one for youtube.com/tv, else Chromium's own)")
 		rotate      = flag.Int("rotate", display.Auto, "rotation in degrees: 0, 90, 180, 270 (default: a Show's portrait panel turns to landscape, 270 on DRM and 90 on a framebuffer; else 0)")
-		installOnly = flag.Bool("install-only", false, "install or update the runtime, then exit")
+		installOnly = flag.Bool("install-only", false, "install or update the runtime, then exit (needs the display, which picks what the board installs)")
 		reinstall   = flag.Bool("reinstall", false, "wipe and install the runtime again")
 		restarts    = flag.Int("max-restarts", 3, "how often the browser is restarted after a crash")
 		preferH264  = flag.Bool("prefer-h264", true, "make pages send H.264 video rather than VP9 or AV1, which cost more CPU to decode")
@@ -43,6 +43,7 @@ func main() {
 		audioSock   = flag.String("audio-socket", "", "TECHO5's sound socket for the add-on: the browser's sound goes there at unity and TECHO5 sets the level (-volume-db, -gain-in and -alsa-device are then unused)")
 		volumeDB    = flag.Float64("volume-db", session.DefaultVolumeDB, "the browser's sound level in dB, below 0 (default: TECHO5's lowest step)")
 		stdinCmds   = flag.Bool("stdin-commands", false, "bench testing without TECHO5's API: take the add-on's commands as lines on stdin (youtube [search], open <saved name or address>, back, close), with TECHO5 paused by hand")
+		videoTap    = flag.Bool("video-tap", true, "offload YouTube H.264 MSE video to TECHO5's hardware decoder on DRM displays (never used on framebuffers)")
 		debug       = flag.Bool("debug", false, "log at debug level")
 		rotateCheck = flag.Bool("rotate-check", false, "compare the first rotated frames with Xorg's own rotation and log the result in Xorg.log (debugging)")
 		showVer     = flag.Bool("version", false, "print the version and exit")
@@ -79,7 +80,22 @@ func main() {
 	slog.Info("browser: starting", "version", version, "host", u.Host)
 	defer slog.Info("browser: stopped")
 
-	rt := &runtime.Manager{Data: *dataDir, Source: runtime.HTTPSource{}}
+	// The display is found once, before anything is installed: each board installs only what its
+	// display path needs (Mesa and cage on DRM, Xorg's fbdev driver on a framebuffer), and the session
+	// runs the very path the runtime was installed for. No display: nothing is installed or wiped.
+	info, err := display.Detect("/sys", "/dev", *rotate)
+	if err != nil {
+		slog.Error("browser: no display", "err", err)
+		os.Exit(1)
+	}
+	board := runtime.BoardFull
+	switch info.Kind {
+	case display.DRM:
+		board = runtime.BoardDRM
+	case display.FBDev:
+		board = runtime.BoardFBDev
+	}
+	rt := &runtime.Manager{Data: *dataDir, Source: runtime.HTTPSource{}, Board: board}
 	var ierr error
 	if *reinstall {
 		ierr = rt.Install(ctx)
@@ -94,17 +110,12 @@ func main() {
 		return
 	}
 
-	info, err := display.Detect("/sys", "/dev", *rotate)
-	if err != nil {
-		slog.Error("browser: no display", "err", err)
-		os.Exit(1)
-	}
 	slog.Info("browser: display", "kind", info.Kind, "width", info.Width, "height", info.Height, "rotation", info.Rotation)
 
 	base := session.Config{
 		Root: rt.Root(), Data: *dataDir, URL: *startURL, UserAgent: *userAgent,
 		Display: info, UID: os.Getuid(), GID: os.Getgid(), VolumeDB: *volumeDB, ALSADevice: *alsaDev, PreferH264: *preferH264,
-		MaxVideoHeight: videoCap(*maxHeight, info, boardCores()), ExtraArgs: chromeFlags, GainInPage: gainInPage(*gainIn, info.Kind), PinVideo: info.Kind == display.FBDev,
+		MaxVideoHeight: videoCap(*maxHeight, info, boardCores()), ExtraArgs: chromeFlags, GainInPage: gainInPage(*gainIn, info.Kind), PinVideo: true,
 		ShmShim: useShmShim(*shmShim, info.Kind), RotateCheck: *rotateCheck, AudioSocket: *audioSock,
 	}
 	if *stdinCmds {
@@ -114,7 +125,7 @@ func main() {
 	if os.Getenv(addonapi.EnvSocket) != "" {
 		// Started by TECHO5 as an add-on: the browser opens on a command or a tap, on the screen
 		// TECHO5 lends it.
-		runAddon(ctx, base, *restarts, *rotate, *maxHeight)
+		runAddon(ctx, base, *restarts, *rotate, *maxHeight, *videoTap)
 		return
 	}
 

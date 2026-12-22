@@ -4,19 +4,32 @@ A [TECHO5](https://github.com/HuskerMinion/techo5) add-on that runs a real brows
 on the device: YouTube's TV app, and up to five pages of your own (cameras, recipes, a dashboard as
 the site draws it).
 
-It needs TECHO5 v1.6.59 (Spot v1.4.59) or later: the add-on API's panel handoff (`panel1`), which lends
-an add-on the whole screen, its touches and a sound socket, and takes them back at once.
+It needs TECHO5 v1.6.78 (Spot v1.4.78) or later: the add-on API's panel handoff (`panel1`), which lends
+an add-on the whole screen, its touches and a sound socket, and takes them back at once, and its video
+stream (`videostream1`). An older TECHO5 keeps browser 0.1.5.
 
 Tested on every Echo Show TECHO5 runs on (Show 5 1st and 2nd gen, Show 8 1st and 2nd gen) and the
 Echo Spot. YouTube plays smoothly on all of them. The Echo Dots have no screen, so it isn't offered
 there.
 
+On the Echo Show 5 2nd gen with TECHO5's Linux 6.18, YouTube plays on the device's hardware video
+decoder, with TECHO5's own video controls, on a TECHO5 after v1.6.86 (v1.6.85 and v1.6.86 lack the
+decoder's helper). Everywhere else the browser plays it.
+
 ## Install
 
 From the device's setup page: **System > Add-ons > Browser > Install**.
 
-On its first start the add-on downloads and sets up its browser runtime, about 700 MB on the device,
-which takes a minute or two. It needs about 1.2 GB free while it installs. Until it's done, its tile
+On its first start the add-on downloads and sets up its browser runtime, only the parts its screen
+uses, which takes a minute or two:
+
+| Device | Download | On the device |
+|---|---|---|
+| Echo Show 5 (1st and 2nd gen on Amazon's kernel), Echo Show 8 1st gen, Echo Spot | 241 MB | 483 MB |
+| Echo Show 8 2nd gen, Echo Show 5 2nd gen on TECHO5's Linux 6.18 | 317 MB | 688 MB |
+
+While it installs it needs about 750 MB free on the first group and 1 GB on the second (1.2 GB if
+it ever has to fall back to the full runtime, when Alpine has changed a package). Until it's done, its tile
 page doesn't show and commands get no answer. The runtime is kept and reused; a reinstall of the
 add-on fetches it again.
 
@@ -38,7 +51,10 @@ Getting back to TECHO5 always works:
 
 An alarm, a call or anything TECHO5 has to show takes the screen back too.
 
-In a page, swipe right from the left edge to go back (YouTube's own Back in its TV app).
+Touching a page brings up a small **Back**, **Home** and **Play/Pause** strip in the top-left corner
+for 4 seconds: **Back** steps back (YouTube's own Back in its TV app), **Home** returns to the page
+the browser was opened on, and **Play/Pause** toggles the playing video. You can also swipe right
+from the left edge to go back.
 
 YouTube's TV app is made for a remote, so there a swipe moves between rows and videos (as its arrow
 keys would) and a tap chooses.
@@ -88,8 +104,8 @@ sentences win. To keep those with techo5-youtube, delete the `youtube_search` tr
   chroot: the programs run through the runtime's own musl loader. Every supported device has a 64-bit
   kernel, so one aarch64 runtime serves them all, whatever the device's own userspace is.
 - The display is the one TECHO5 lends:
-  - DRM/KMS with `cage` (Show 8 2nd gen, with its GPU)
-  - Xorg with the fbdev driver (Show 5s, Show 8 1st gen and Spot)
+  - DRM/KMS with `cage` (Show 8 2nd gen, and Show 5 2nd gen on TECHO5's Linux 6.18), with the GPU
+  - Xorg with the fbdev driver (Show 5 1st and 2nd gen on Amazon's kernel, Show 8 1st gen and Spot)
 - Chromium runs with `--no-sandbox`, as the add-on's own unprivileged user: its sandbox needs user
   namespaces, which the devices' kernels don't have.
 - The add-on drives the page over Chromium's debugging pipe, not a network port.

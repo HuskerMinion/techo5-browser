@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -17,9 +18,13 @@ import (
 
 // Version names what an install holds. Change it when the package list or the way it is built changes:
 // an older marker makes the next start install again.
-const Version = "alpine-3.24-5"
+//
+// -6: installs again so they get Alpine's current Chromium (158.0.8127.107 or later). 158.0.8127.36's
+// browser process crashed or stalled when cage lost its seat, which the video tap's hardware video
+// does every time it takes the screen (desk unit, 2026-12-14).
+const Version = "alpine-3.24-7"
 
-// MinFree is the free space an install needs.
+// MinFree is the free space the full install needs (a board's own install needs less: Board.minFree).
 const MinFree = 1200 << 20
 
 const (
@@ -33,10 +38,13 @@ type Manager struct {
 	Source    Source
 	Installer Installer
 	Packages  []string
-	Run       Runner                            // default: exec
-	Free      func(path string) (uint64, error) // default: statfs
-	Verify    func(root string) error           // default: Verify
-	Log       *slog.Logger
+	Board     Board // the display path: what is installed (BoardFull: everything, the fallback)
+	// Missing is MissingLibraries, or the tests' stand-in.
+	Missing func(root string, b Board) (map[string]string, error)
+	Run     Runner                            // default: exec
+	Free    func(path string) (uint64, error) // default: statfs
+	Verify  func(root string) error           // default: Verify
+	Log     *slog.Logger
 }
 
 // Root is the runtime's root.
@@ -47,7 +55,7 @@ func (m *Manager) bootstrap() string { return filepath.Join(m.Data, "bootstrap")
 // Installed reports whether a finished install of this Version is there.
 func (m *Manager) Installed() bool {
 	b, err := os.ReadFile(filepath.Join(m.Root(), markerName))
-	if err != nil || strings.TrimSpace(string(b)) != Version {
+	if err != nil || strings.TrimSpace(string(b)) != m.Board.version() {
 		return false
 	}
 	_, err = os.Stat(filepath.Join(m.Data, partialName))
@@ -87,7 +95,17 @@ func (m *Manager) Install(ctx context.Context) error {
 	if err := os.MkdirAll(m.Data, 0o755); err != nil {
 		return err
 	}
-	// Whatever is there is replaced, so what it holds counts as free.
+	// Whatever is there is replaced, so what it holds counts as free; but it is wiped only once the
+	// space is known to be there, so a refused install leaves a working runtime as it was.
+	need := m.Board.minFree()
+	before, err := free(m.Data)
+	if err != nil {
+		return fmt.Errorf("runtime: cannot read free space of %s: %w", m.Data, err)
+	}
+	if reclaim := allocatedBytes(m.Root(), m.bootstrap(), filepath.Join(m.Data, "dl")); before+reclaim < need {
+		return fmt.Errorf("runtime: not enough free space for the browser: need about %d MB, %d MB free in %s (%d MB more once the old runtime goes)",
+			need>>20, before>>20, m.Data, reclaim>>20)
+	}
 	if err := m.wipe(); err != nil {
 		return err
 	}
@@ -95,18 +113,18 @@ func (m *Manager) Install(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("runtime: cannot read free space of %s: %w", m.Data, err)
 	}
-	if avail < MinFree {
+	if avail < need {
 		return fmt.Errorf("runtime: not enough free space for the browser: need about %d MB, %d MB free in %s",
-			MinFree>>20, avail>>20, m.Data)
+			need>>20, avail>>20, m.Data)
 	}
-	log.Info("browser runtime: installing", "version", Version)
+	log.Info("browser runtime: installing", "version", m.Board.version())
 	if err := os.WriteFile(filepath.Join(m.Data, partialName), nil, 0o644); err != nil {
 		return err
 	}
 	// A file damaged on the way to storage is installed again, from scratch: apk 3 reinstalls into
 	// a user-mode root only with --initdb, a fresh one.
 	for attempt := 1; ; attempt++ {
-		err := m.install(ctx, run, inst, pkgs)
+		err := m.install(ctx, run, inst, pkgs, free, log)
 		if err == nil {
 			break
 		}
@@ -125,7 +143,7 @@ func (m *Manager) Install(ctx context.Context) error {
 	}
 	os.RemoveAll(m.bootstrap())
 	os.RemoveAll(filepath.Join(m.Data, "dl"))
-	if err := os.WriteFile(filepath.Join(m.Root(), markerName), []byte(Version+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(m.Root(), markerName), []byte(m.Board.version()+"\n"), 0o644); err != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(m.Data, partialName)); err != nil {
@@ -148,7 +166,7 @@ func (m *Manager) wipe() error {
 	return nil
 }
 
-func (m *Manager) install(ctx context.Context, run Runner, inst Installer, pkgs []string) error {
+func (m *Manager) install(ctx context.Context, run Runner, inst Installer, pkgs []string, free func(string) (uint64, error), log *slog.Logger) error {
 	dl := filepath.Join(m.Data, "dl")
 	if err := os.MkdirAll(dl, 0o755); err != nil {
 		return err
@@ -169,8 +187,59 @@ func (m *Manager) install(ctx context.Context, run Runner, inst Installer, pkgs 
 	if err := PrepareRoot(m.bootstrap(), m.Root()); err != nil {
 		return err
 	}
-	if err := run(ctx, inst.Command(m.bootstrap(), m.Root(), pkgs), []string{"HOME=" + m.Data}); err != nil {
-		return fmt.Errorf("runtime: apk add: %w", err)
+	full := true
+	if bi, ok := inst.(BoardInstaller); ok && m.Board != BoardFull {
+		err := m.installBoard(ctx, run, bi, m.Board.packages(), log)
+		if err == nil {
+			var missing map[string]string
+			check := m.Missing
+			if check == nil {
+				check = MissingLibraries
+			}
+			missing, err = check(m.Root(), m.Board)
+			if err == nil && len(missing) > 0 {
+				for lib, by := range missing {
+					err = fmt.Errorf("runtime: %d libraries the session needs are not in the %s list (%s, needed by %s)",
+						len(missing), m.Board, lib, by)
+					break
+				}
+			}
+		}
+		if err == nil {
+			full = false
+		} else if ctx.Err() != nil {
+			return ctx.Err()
+		} else {
+			// Lean failed (a package gone or changed in Alpine since the lists were made): the full
+			// install, which follows every dependency, into a fresh root.
+			log.Warn("browser runtime: the board install did not hold together; installing everything instead",
+				"board", m.Board, "err", err)
+			if err := m.wipeRoot(); err != nil {
+				return err
+			}
+			if err := os.RemoveAll(filepath.Join(m.Data, "dl", "pkgs")); err != nil {
+				return err // the board's packages would be counted as room the full install has
+			}
+			// The full install needs more room than the board's did: the bootstrap and its download,
+			// already there, count toward it, as they did when Install looked.
+			avail, ferr := free(m.Data)
+			if ferr != nil {
+				return fmt.Errorf("runtime: cannot read free space of %s: %w", m.Data, ferr)
+			}
+			held := allocatedBytes(m.bootstrap(), filepath.Join(m.Data, "dl"))
+			if avail+held < MinFree {
+				return fmt.Errorf("runtime: not enough free space for the full browser runtime the %s install fell back to: need about %d MB, %d MB free in %s (and %d MB in its bootstrap)",
+					m.Board, MinFree>>20, avail>>20, m.Data, held>>20)
+			}
+			if err := PrepareRoot(m.bootstrap(), m.Root()); err != nil {
+				return err
+			}
+		}
+	}
+	if full {
+		if err := run(ctx, inst.Command(m.bootstrap(), m.Root(), pkgs), []string{"HOME=" + m.Data}); err != nil {
+			return fmt.Errorf("runtime: apk add: %w", err)
+		}
 	}
 	if err := m.verify(m.Root()); err != nil {
 		return err
@@ -251,3 +320,33 @@ func (m *Manager) verify(root string) error {
 
 // wipeRoot removes the runtime alone, keeping the downloaded bootstrap for another try.
 func (m *Manager) wipeRoot() error { return os.RemoveAll(m.Root()) }
+
+// allocatedBytes is the space the files under dirs take on the disk (their allocated blocks, each file
+// once however many links it has; 0 for what cannot be read).
+func allocatedBytes(dirs ...string) uint64 {
+	var n uint64
+	seen := map[[2]uint64]bool{}
+	for _, dir := range dirs {
+		filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return nil
+			}
+			fi, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+				id := [2]uint64{uint64(st.Dev), st.Ino}
+				if seen[id] {
+					return nil
+				}
+				seen[id] = true
+				n += uint64(st.Blocks) * 512
+				return nil
+			}
+			n += uint64(fi.Size())
+			return nil
+		})
+	}
+	return n
+}

@@ -67,7 +67,9 @@ type Config struct {
 	// an mmap stream at no real pace: 10 seconds go in 0, so the browser's audio never keeps time.
 	GainInPage bool
 	// PinVideo draws a video that is within 2 pixels of its own size at exactly its size (see
-	// PageScript); for software compositing, where scaling costs every frame.
+	// PageScript); for software compositing, where scaling costs every frame. It is on for every
+	// display: 6.18's DRM Show 5 composites in software too, and a 1-pixel change is invisible where
+	// the GPU composites.
 	PinVideo bool
 	// ShmShim gives Chromium and Xorg System V shared memory from a preloaded shim, on a kernel
 	// built without it (no /proc/sysvipc): X's MIT-SHM then carries frames instead of the socket.
@@ -83,6 +85,15 @@ type Config struct {
 	// browser's sound goes there at unity through the techo5 ALSA plugin (shim/alsa_techo5.c), and
 	// TECHO5 sets the level: VolumeDB, GainInPage and ALSADevice are not used.
 	AudioSocket string
+	// SeatSocket is TECHO5's seatd-protocol socket for a DRM panel lease (PanelLease.SeatSocket).
+	// When set on DRM, cage runs with LIBSEAT_BACKEND=seatd and SEATD_SOCK=<SeatSocket> so echod
+	// hands over DRM master and can suspend/resume cage for hardware video offload; otherwise cage
+	// keeps LIBSEAT_BACKEND=noop.
+	SeatSocket string
+	// VideoTapURL is the add-on's loopback WebSocket endpoint (ws://127.0.0.1:<port>/tap?token=<hex>)
+	// that receives framed H.264 fMP4 segments tapped from YouTube MSE SourceBuffers. Used on DRM
+	// displays only; framebuffer boards always ignore it.
+	VideoTapURL string
 }
 
 // Proc is one process to run.
@@ -140,14 +151,15 @@ func (c Config) userAgent() string {
 	return ""
 }
 
-func (c Config) runDir() string     { return filepath.Join(c.Data, "run") }
-func (c Config) fontsConf() string  { return filepath.Join(c.Data, "fonts.conf") }
-func (c Config) xkbShim() string    { return filepath.Join(c.Data, "xkbdir.so") }
-func (c Config) shmShim() string    { return filepath.Join(c.Data, "sysvshm.so") }
-func (c Config) rotateShim() string { return filepath.Join(c.Data, "rotate.so") }
-func (c Config) alsaPlugin() string { return filepath.Join(c.Data, "libasound_module_pcm_techo5.so") }
-func (c Config) vinputX() string    { return filepath.Join(c.Data, "vinput-x") }
-func (c Config) vinput() string     { return filepath.Join(c.Data, "vinput") }
+func (c Config) runDir() string      { return filepath.Join(c.Data, "run") }
+func (c Config) fontsConf() string   { return filepath.Join(c.Data, "fonts.conf") }
+func (c Config) xkbShim() string     { return filepath.Join(c.Data, "xkbdir.so") }
+func (c Config) shmShim() string     { return filepath.Join(c.Data, "sysvshm.so") }
+func (c Config) rotateShim() string  { return filepath.Join(c.Data, "rotate.so") }
+func (c Config) alsaPlugin() string  { return filepath.Join(c.Data, "libasound_module_pcm_techo5.so") }
+func (c Config) vinputX() string     { return filepath.Join(c.Data, "vinput-x") }
+func (c Config) vinput() string      { return filepath.Join(c.Data, "vinput") }
+func (c Config) cageRotShim() string { return filepath.Join(c.Data, "cagerot.so") }
 
 // InputsCommand is the command line and environment that pass the lent devices to a running session:
 // vinput into cage on DRM, vinput-x into Xorg on a framebuffer; ok is false for any other display.
@@ -174,9 +186,20 @@ func (c Config) ShmDir() string { return fmt.Sprintf("/tmp/techo5-browser-shm-%d
 func (c Config) CacheDir() string { return fmt.Sprintf("/tmp/techo5-browser-cache-%d", c.UID) }
 func (c Config) pageExt() string  { return filepath.Join(c.Data, "extensions", "techo5") }
 
+// tapURL returns VideoTapURL when valid and on a DRM display; framebuffer boards never tap.
+func (c Config) tapURL() string {
+	if c.Display.Kind != display.DRM || c.VideoTapURL == "" {
+		return ""
+	}
+	if !videoTapURL.MatchString(c.VideoTapURL) {
+		return ""
+	}
+	return c.VideoTapURL
+}
+
 // pageSettings says whether the built-in extension has anything to do.
 func (c Config) pageSettings() bool {
-	return c.PreferH264 || c.MaxVideoHeight > 0 || c.pageGain() || c.PinVideo
+	return c.PreferH264 || c.MaxVideoHeight > 0 || c.pageGain() || c.PinVideo || c.tapURL() != ""
 }
 func (c Config) xorgConf() string      { return filepath.Join(c.Data, "xorg.conf") }
 func (c Config) rp(p ...string) string { return filepath.Join(append([]string{c.Root}, p...)...) }
@@ -200,9 +223,16 @@ func (c Config) Env() []string {
 	if c.Display.Kind == display.DRM {
 		// No WAYLAND_DISPLAY here: cage would take it as a display to run inside. cage gives it to
 		// the browser itself.
-		// cage opens the display and input devices itself (the add-on's user has them while it holds
-		// the screen): seatd's daemon only listens at /run/seatd.sock, which this user can't create.
-		env["LIBSEAT_BACKEND"] = "noop"
+		if c.SeatSocket != "" && audioSocket.MatchString(c.SeatSocket) {
+			// TECHO5 serves the seatd wire protocol on SeatSocket so cage gets DRM master from
+			// echod and pauses KMS commits when hardware video takes the screen.
+			env["LIBSEAT_BACKEND"] = "seatd"
+			env["SEATD_SOCK"] = c.SeatSocket
+		} else {
+			// Without a seat socket, cage opens the display itself: seatd's daemon only listens at
+			// /run/seatd.sock, which this unprivileged user cannot create.
+			env["LIBSEAT_BACKEND"] = "noop"
+		}
 		// No input devices until TECHO5 hands them over (libinput finds devices through udev, which
 		// TECHO5 devices don't run): cage starts without them rather than stopping.
 		env["WLR_LIBINPUT_NO_DEVICES"] = "1"
@@ -296,6 +326,12 @@ func Build(c Config) (Plan, error) {
 	if c.AudioSocket != "" && !audioSocket.MatchString(c.AudioSocket) {
 		return Plan{}, fmt.Errorf("session: audio socket %q: want an absolute path of letters, digits and ._-/ under 108 bytes", c.AudioSocket)
 	}
+	if c.SeatSocket != "" && !audioSocket.MatchString(c.SeatSocket) {
+		return Plan{}, fmt.Errorf("session: seat socket %q: want an absolute path of letters, digits and ._-/ under 108 bytes", c.SeatSocket)
+	}
+	if c.VideoTapURL != "" && !videoTapURL.MatchString(c.VideoTapURL) {
+		return Plan{}, fmt.Errorf("session: video tap URL %q: want ws://127.0.0.1:<port>/tap?token=<32-hex>", c.VideoTapURL)
+	}
 	env := c.Env()
 	p := Plan{
 		Dirs:  []string{c.runDir(), filepath.Join(c.Data, "home"), filepath.Join(c.Data, "cache"), filepath.Join(c.Data, "chromium")},
@@ -318,7 +354,15 @@ func Build(c Config) (Plan, error) {
 	case display.DRM:
 		p.Files[c.vinput()] = xkbshim.VInput // run through the loader: no execute bit needed
 		argv := append([]string{c.rp("usr/bin/cage"), "-d", "--", c.chromiumBin()}, c.ChromiumArgs()...)
-		p.Main = Proc{Name: "cage", Argv: argv, Env: env, Ready: filepath.Join(c.runDir(), "wayland-0"), Control: true}
+		cageEnv := env
+		if c.Display.Rotation != 0 && c.Display.Connector != "" {
+			// Keeps the rotation through screen hand-backs (cagerot.c); it leaves LD_PRELOAD as it
+			// loads, so Chromium does not inherit it.
+			p.Files[c.cageRotShim()] = xkbshim.CageRot
+			cageEnv = append(append([]string(nil), env...), "LD_PRELOAD="+c.cageRotShim(),
+				"TECHO5_CAGE_TRANSFORM="+transform(c.Display.Rotation), "TECHO5_CAGE_OUTPUT="+c.Display.Connector)
+		}
+		p.Main = Proc{Name: "cage", Argv: argv, Env: cageEnv, Ready: filepath.Join(c.runDir(), "wayland-0"), Control: true}
 		if c.Display.Rotation != 0 && c.Display.Connector != "" {
 			p.After = []Proc{{
 				Name: "wlr-randr",
@@ -408,7 +452,8 @@ func PageScript(c Config) string {
 		"  const preferH264 = " + strconv.FormatBool(c.PreferH264) + ";\n" +
 		"  const maxHeight = " + strconv.Itoa(maxHeight) + ";\n" +
 		"  const gain = " + strconv.FormatFloat(gain, 'f', 6, 64) + ";\n" +
-		"  const pinVideo = " + strconv.FormatBool(c.PinVideo) + ";\n" + pageScriptBody
+		"  const pinVideo = " + strconv.FormatBool(c.PinVideo) + ";\n" +
+		"  const tapURL = " + strconv.Quote(c.tapURL()) + ";\n" + pageScriptBody + pageTapScript + "})();\n"
 }
 
 const pageScriptBody = `  const costly = preferH264 ? /vp0?8|vp0?9|av0?1/i : /(?!)/; // (?!) matches nothing, not even ""
@@ -466,30 +511,59 @@ const pageScriptBody = `  const costly = preferH264 ? /vp0?8|vp0?9|av0?1/i : /(?
     }
   }
   if (pinVideo && window.HTMLVideoElement) {
+    // pinned: what a pinned video's inline style held before the pin, and what the pin wrote. The
+    // pin comes off before every look, so a page that resizes the video another way (a class, its
+    // stylesheet, full screen) gets its own size back; where the page wrote over a property since,
+    // its value stays.
+    const pinned = new WeakMap();
+    const props = ["width", "height", "left", "top"];
+    const unpin = (v) => {
+      const was = pinned.get(v);
+      if (!was) return;
+      pinned.delete(v);
+      const s = v.style;
+      for (const p of props) {
+        if (!(p in was.wrote) || s.getPropertyValue(p) !== was.wrote[p] || s.getPropertyPriority(p) !== "important") continue;
+        if (was.old[p][0]) s.setProperty(p, was.old[p][0], was.old[p][1]); else s.removeProperty(p);
+      }
+    };
     const pin = (v) => {
+      unpin(v);
       const w = v.videoWidth, h = v.videoHeight;
       if (!w || !h || !v.isConnected) return;
       const r = v.getBoundingClientRect();
       const exact = r.width === w && r.height === h && r.left === Math.round(r.left) && r.top === Math.round(r.top);
       if (exact || Math.abs(r.width - w) > 2 || Math.abs(r.height - h) > 2) return;
       const s = v.style;
-      s.setProperty("width", w + "px", "important");
-      s.setProperty("height", h + "px", "important");
-      const left = parseFloat(s.left), top = parseFloat(s.top);
-      if (!isNaN(left)) s.setProperty("left", Math.round(left + (r.width - w) / 2) + "px", "important");
-      if (!isNaN(top)) s.setProperty("top", Math.round(top + (r.height - h) / 2) + "px", "important");
+      const old = {};
+      for (const p of props) old[p] = [s.getPropertyValue(p), s.getPropertyPriority(p)];
+      const wrote = {};
+      const put = (p, val) => { s.setProperty(p, val, "important"); wrote[p] = s.getPropertyValue(p); };
+      put("width", w + "px");
+      put("height", h + "px");
+      const left = parseFloat(old.left[0]), top = parseFloat(old.top[0]);
+      if (!isNaN(left)) put("left", Math.round(left + (r.width - w) / 2) + "px");
+      if (!isNaN(top)) put("top", Math.round(top + (r.height - h) / 2) + "px");
+      pinned.set(v, { old, wrote, css: s.cssText });
     };
     const seen = new WeakSet();
     const watch = (v) => {
-      if (seen.has(v)) return;
+      if (seen.has(v)) { pin(v); return; }
       seen.add(v);
       for (const ev of ["loadedmetadata", "resize", "playing"]) v.addEventListener(ev, () => pin(v));
-      new MutationObserver(() => pin(v)).observe(v, { attributes: true, attributeFilter: ["style", "class"] });
+      new MutationObserver((recs) => {
+        // A style change the pin made itself (unpinning or pinning again) is nothing new to look at.
+        const was = pinned.get(v);
+        if (was && v.style.cssText === was.css && !recs.some((m) => m.attributeName === "class")) return;
+        pin(v);
+      }).observe(v, { attributes: true, attributeFilter: ["style", "class"] });
       pin(v);
     };
     document.addEventListener("loadedmetadata", (e) => { if (e.target instanceof HTMLVideoElement) watch(e.target); }, true);
     document.addEventListener("playing", (e) => { if (e.target instanceof HTMLVideoElement) watch(e.target); }, true);
-    window.addEventListener("resize", () => document.querySelectorAll("video").forEach(pin));
+    const again = () => document.querySelectorAll("video").forEach(watch);
+    window.addEventListener("resize", again);
+    document.addEventListener("fullscreenchange", again, true);
   }
   if (gain < 1 && window.AudioContext) {
     const dest = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, "destination");
@@ -508,15 +582,17 @@ const pageScriptBody = `  const costly = preferH264 ? /vp0?8|vp0?9|av0?1/i : /(?
       },
     });
   }
-})();
 `
 
 // alsaDevice is a device as ALSADevice may name it: hw:card,device, nothing that could add config.
 var alsaDevice = regexp.MustCompile(`^hw:[0-9]{1,2},[0-9]{1,2}$`)
 
-// audioSocket is a path AudioSocket may be: nothing that could add config to .asoundrc, and short
-// enough for a Unix socket address.
+// audioSocket is a path AudioSocket or SeatSocket may be: nothing that could add config to .asoundrc
+// or the environment, and short enough for a Unix socket address.
 var audioSocket = regexp.MustCompile(`^/[A-Za-z0-9._/-]{1,106}$`)
+
+// videoTapURL constrains VideoTapURL to the add-on's loopback WebSocket with a 128-bit hex token.
+var videoTapURL = regexp.MustCompile(`^ws://127\.0\.0\.1:[0-9]{1,5}/tap\?token=[0-9a-f]{32}$`)
 
 // DefaultVolumeDB is TECHO5's lowest volume step on a Show (paths_cronos.go: step 1 of 30 is -45 dB).
 const DefaultVolumeDB = -45
@@ -585,6 +661,10 @@ func XorgConf(c Config) string {
 	}
 	return `Section "Files"
     ModulePath "` + c.rp("usr/lib/xorg/modules") + `"
+EndSection
+
+Section "Module"
+    Disable "glx"
 EndSection
 
 Section "ServerFlags"

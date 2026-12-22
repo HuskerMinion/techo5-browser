@@ -61,6 +61,21 @@ func TestDRMPlan(t *testing.T) {
 	if p.Main.Ready != "/d/run/wayland-0" {
 		t.Fatal(p.Main.Ready)
 	}
+	// cage keeps its rotation through screen hand-backs: the shim is written and preloaded into
+	// cage only, with the rotation and connector; wlr-randr does not get it.
+	if _, ok := p.Files["/d/cagerot.so"]; !ok {
+		t.Fatal("cagerot.so not written")
+	}
+	for _, kv := range []string{"LD_PRELOAD=/d/cagerot.so", "TECHO5_CAGE_TRANSFORM=270", "TECHO5_CAGE_OUTPUT=DSI-1"} {
+		if !slices.Contains(p.Main.Env, kv) {
+			t.Fatalf("cage env lacks %s", kv)
+		}
+	}
+	for _, kv := range p.After[0].Env {
+		if strings.HasPrefix(kv, "LD_PRELOAD=") {
+			t.Fatalf("wlr-randr got %s", kv)
+		}
+	}
 }
 
 func TestNoRotationNoRandr(t *testing.T) {
@@ -69,6 +84,14 @@ func TestNoRotationNoRandr(t *testing.T) {
 	p, _ := Build(c)
 	if len(p.After) != 0 {
 		t.Fatal("wlr-randr without rotation")
+	}
+	if _, ok := p.Files["/d/cagerot.so"]; ok {
+		t.Fatal("cagerot.so without rotation")
+	}
+	for _, kv := range p.Main.Env {
+		if strings.HasPrefix(kv, "LD_PRELOAD=") {
+			t.Fatalf("cage got %s without rotation", kv)
+		}
 	}
 }
 
@@ -103,7 +126,7 @@ func TestXorgConfGolden(t *testing.T) {
 	got := XorgConf(c)
 	for _, w := range []string{
 		`ModulePath "/d/runtime/usr/lib/xorg/modules"`, `Option "DontVTSwitch" "true"`, `Option "BlankTime" "0"`,
-		`Driver "fbdev"`, `Option "fbdev" "/dev/fb0"`, `Option "Rotate" "CCW"`,
+		`Driver "fbdev"`, `Option "fbdev" "/dev/fb0"`, `Option "Rotate" "CCW"`, `Disable "glx"`,
 	} {
 		if !strings.Contains(got, w) {
 			t.Errorf("xorg.conf lacks %s", w)

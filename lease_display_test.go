@@ -1,10 +1,12 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/HuskerMinion/techo5-browser/internal/addon"
 	"github.com/HuskerMinion/techo5-browser/internal/display"
+	"github.com/HuskerMinion/techo5-browser/internal/session"
 )
 
 func TestLeaseDisplay(t *testing.T) {
@@ -38,5 +40,49 @@ func TestLeaseDisplay(t *testing.T) {
 		if got := leaseDisplay(c.lease, c.detected, c.rotate); got != c.want {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestSessionConfigSeatSocketGatedOnVideoTap(t *testing.T) {
+	base := session.Config{
+		Root:    "/r",
+		Data:    "/d",
+		Display: display.Info{Kind: display.DRM, Device: "/dev/dri/card0", Connector: "DSI-1", Width: 480, Height: 960, Rotation: 270},
+	}
+	lease := addon.Lease{
+		Kind:       "drm",
+		Device:     "/dev/dri/card0",
+		Connector:  "DSI-1",
+		Width:      480,
+		Height:     960,
+		Rotation:   270,
+		SeatSocket: "/run/techo5-addons/techo5-browser/seat.sock",
+	}
+
+	// With -video-tap=false (tapURL returns ""), cage must stay on LIBSEAT_BACKEND=noop.
+	off := sessionConfig(base, lease, session.DefaultURL, display.Auto, -1, func() string { return "" })
+	if off.SeatSocket != "" {
+		t.Fatalf("tap off: SeatSocket = %q, want empty", off.SeatSocket)
+	}
+	planOff, err := session.Build(off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(planOff.Main.Env, "LIBSEAT_BACKEND=noop") {
+		t.Fatalf("tap off: want LIBSEAT_BACKEND=noop in %v", planOff.Main.Env)
+	}
+
+	// With -video-tap=true, SeatSocket is passed so cage uses echod's seatd socket.
+	tapURL := "ws://127.0.0.1:41234/tap?token=0123456789abcdef0123456789abcdef"
+	on := sessionConfig(base, lease, session.DefaultURL, display.Auto, -1, func() string { return tapURL })
+	if on.SeatSocket != lease.SeatSocket {
+		t.Fatalf("tap on: SeatSocket = %q, want %q", on.SeatSocket, lease.SeatSocket)
+	}
+	planOn, err := session.Build(on)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(planOn.Main.Env, "LIBSEAT_BACKEND=seatd") || !slices.Contains(planOn.Main.Env, "SEATD_SOCK="+lease.SeatSocket) {
+		t.Fatalf("tap on: want seatd env in %v", planOn.Main.Env)
 	}
 }

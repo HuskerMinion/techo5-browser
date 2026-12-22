@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 )
 
@@ -102,6 +103,15 @@ func (c *Conn) read(r io.ReadCloser) {
 			continue
 		}
 		if m.Method != "" {
+			if strings.HasPrefix(m.Method, "Runtime.") {
+				// Runtime.enable is only used for Runtime.addBinding; console/context/exception
+				// notifications are never consumed and can easily overflow the 64-slot buffer and
+				// starve Target events. Keep half the buffer reserved for non-Runtime events even
+				// if a page floods the binding callback.
+				if m.Method != "Runtime.bindingCalled" || len(c.events) >= cap(c.events)/2 {
+					continue
+				}
+			}
 			select {
 			case c.events <- Event{Method: m.Method, Params: m.Params, SessionID: m.SessionID}:
 			default:

@@ -23,16 +23,33 @@ import (
 // back: TECHO5 waits 500 ms for the add-on to let go of it.
 const stopGrace = 400 * time.Millisecond
 
+// sessionConfig builds the session.Config for one lease. SeatSocket is passed to cage only when
+// the video tap is active so -video-tap=false falls back to LIBSEAT_BACKEND=noop.
+func sessionConfig(base session.Config, lease addon.Lease, u string, rotate, maxHeight int, tapURL func() string) session.Config {
+	c := base
+	c.URL = u
+	c.AudioSocket = lease.AudioSocket
+	c.Display = leaseDisplay(lease, base.Display, rotate)
+	c.MaxVideoHeight = videoCap(maxHeight, c.Display, boardCores())
+	c.VideoTapURL = ""
+	if c.Display.Kind == display.DRM && tapURL != nil {
+		c.VideoTapURL = tapURL()
+	}
+	if c.VideoTapURL != "" {
+		c.SeatSocket = lease.SeatSocket
+	} else {
+		c.SeatSocket = ""
+	}
+	return c
+}
+
 // runner runs the browser session for a lease, on the display the lease names. rotate is the -rotate
 // flag: display.Auto takes the lease's rotation, anything else overrides it. maxHeight is the
-// -max-video-height flag, worked out again for the lease's display (videoCap).
-func runner(base session.Config, restarts, rotate, maxHeight int) addon.Runner {
+// -max-video-height flag, worked out again for the lease's display (videoCap). tapURL returns the
+// active loopback WebSocket URL for the current DRM run (nil or "" when tap is off).
+func runner(base session.Config, restarts, rotate, maxHeight int, tapURL func() string) addon.Runner {
 	return func(ctx context.Context, lease addon.Lease, u string, onControl func(*cdp.Conn)) error {
-		c := base
-		c.URL = u
-		c.AudioSocket = lease.AudioSocket
-		c.Display = leaseDisplay(lease, base.Display, rotate)
-		c.MaxVideoHeight = videoCap(maxHeight, c.Display, boardCores())
+		c := sessionConfig(base, lease, u, rotate, maxHeight, tapURL)
 		plan, err := session.Build(c)
 		if err != nil {
 			return err
@@ -43,17 +60,22 @@ func runner(base session.Config, restarts, rotate, maxHeight int) addon.Runner {
 }
 
 // runAddon serves TECHO5's add-on API until ctx ends, reconnecting when the connection drops.
-func runAddon(ctx context.Context, base session.Config, restarts, rotate, maxHeight int) {
+func runAddon(ctx context.Context, base session.Config, restarts, rotate, maxHeight int, videoTap bool) {
 	// A session killed with the add-on leaves its tmpfs folders behind, taking /tmp space (shared,
 	// 32 MB) until the next session: give them back now.
 	os.RemoveAll(base.CacheDir())
 	os.RemoveAll(base.ShmDir())
 	svc := &addon.Service{}
-	app := &addon.App{
-		Panel:    svc.Panel(),
-		Run:      runner(base, restarts, rotate, maxHeight),
-		OnChange: func(showing bool, title string) { svc.Publish(showing, title) },
-		Inputs:   func(paths []string) (io.WriteCloser, error) { return startInputs(base, paths) },
+	tapEnabled := videoTap && base.Display.Kind == display.DRM
+	slog.Info("browser: video tap", "enabled", tapEnabled, "display", base.Display.Kind)
+	var app *addon.App
+	app = &addon.App{
+		Panel:       svc.Panel(),
+		VideoStream: svc.VideoStream(),
+		VideoTap:    tapEnabled,
+		Run:         runner(base, restarts, rotate, maxHeight, func() string { return app.TapURL() }),
+		OnChange:    func(showing bool, title string) { svc.Publish(showing, title) },
+		Inputs:      func(paths []string) (io.WriteCloser, error) { return startInputs(base, paths) },
 	}
 	svc.App = app
 	for ctx.Err() == nil {
@@ -89,7 +111,7 @@ func (benchPanel) Release(context.Context) error { return nil }
 func benchCommands(ctx context.Context, base session.Config, restarts, maxHeight int, r io.Reader) {
 	app := &addon.App{
 		Panel: benchPanel{audioSocket: base.AudioSocket},
-		Run:   runner(base, restarts, display.Auto, maxHeight),
+		Run:   runner(base, restarts, display.Auto, maxHeight, nil),
 		OnChange: func(showing bool, title string) {
 			slog.Info("browser: bench state", "showing", showing, "title", title)
 		},

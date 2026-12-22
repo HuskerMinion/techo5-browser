@@ -73,6 +73,44 @@ func (p apiPanel) Release(ctx context.Context) error {
 // Panel is the screen as TECHO5 lends it, for App.
 func (s *Service) Panel() Panel { return apiPanel{s} }
 
+// apiVideoStream is the hardware video stream API over TECHO5's add-on client.
+type apiVideoStream struct{ s *Service }
+
+func (v apiVideoStream) VideoStreamOpen(ctx context.Context, req addonapi.VideoStreamOpen) (addonapi.VideoStreamOpened, error) {
+	c, err := apiPanel{v.s}.client()
+	if err != nil {
+		return addonapi.VideoStreamOpened{}, err
+	}
+	return c.VideoStreamOpen(ctx, req)
+}
+
+func (v apiVideoStream) VideoStreamControl(ctx context.Context, id, action string) error {
+	c, err := apiPanel{v.s}.client()
+	if err != nil {
+		return err
+	}
+	return c.VideoStreamControl(ctx, id, action)
+}
+
+func (v apiVideoStream) VideoStreamClock(ctx context.Context, id string, clockMS, durationMS float64, paused bool, rate float64) error {
+	c, err := apiPanel{v.s}.client()
+	if err != nil {
+		return err
+	}
+	return c.VideoStreamClockDuration(ctx, id, clockMS, durationMS, paused, rate)
+}
+
+func (v apiVideoStream) VideoStreamClose(ctx context.Context, id string) error {
+	c, err := apiPanel{v.s}.client()
+	if err != nil {
+		return err
+	}
+	return c.VideoStreamClose(ctx, id)
+}
+
+// VideoStream is TECHO5's hardware video stream API, for App.
+func (s *Service) VideoStream() VideoStreamer { return apiVideoStream{s} }
+
 // Serve runs on one connection to TECHO5 until it ends: the tile page and the entities are set,
 // then commands, taps and the panel's events are answered. The browser is closed when the connection
 // goes (TECHO5 has taken the screen back by then).
@@ -173,6 +211,8 @@ func (s *Service) Serve(ctx context.Context, c *addonapi.Client) {
 					s.App.Back(bctx)
 				}()
 			}
+		case addonapi.EventVideoStreamCommand, addonapi.EventVideoStreamState:
+			routeVideoEvent(ev, s.App.VideoStreamCommand, s.App.VideoStreamState)
 		}
 	}
 }
@@ -369,4 +409,16 @@ func logInputs(msg string, in []addonapi.PanelInput) {
 		names = append(names, i.Name+" ("+i.Kind+")")
 	}
 	slog.Info(msg, "count", len(in), "devices", names)
+}
+
+// routeVideoEvent hands a video.stream.command event to command and a video.stream.state event to
+// state; anything else, or one that does not decode, to neither.
+func routeVideoEvent(ev addonapi.Event, command func(addonapi.VideoStreamCommand), state func(addonapi.VideoStreamState)) {
+	if cmd, ok := addonapi.VideoStreamCommandOf(ev); ok {
+		command(cmd)
+		return
+	}
+	if st, ok := addonapi.VideoStreamStateOf(ev); ok {
+		state(st)
+	}
 }

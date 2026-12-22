@@ -58,6 +58,22 @@ func (f *fake) serve(r io.Reader, w io.WriteCloser) {
 			}
 		case "Nope.nothing":
 			reply = message{ID: m.ID, Error: &Error{Code: -32601, Message: "'Nope.nothing' wasn't found"}}
+		case "Runtime.evaluate":
+			var p struct {
+				Expression    string `json:"expression"`
+				ReturnByValue bool   `json:"returnByValue"`
+			}
+			json.Unmarshal(m.Params, &p)
+			if p.ReturnByValue {
+				switch p.Expression {
+				case "true":
+					reply.Result = json.RawMessage(`{"result":{"type":"boolean","value":true}}`)
+				case "false":
+					reply.Result = json.RawMessage(`{"result":{"type":"boolean","value":false}}`)
+				case "throw":
+					reply.Result = json.RawMessage(`{"result":{"type":"object"},"exceptionDetails":{"text":"boom"}}`)
+				}
+			}
 		}
 		f.mu.Unlock()
 		out, _ := json.Marshal(reply)
@@ -184,6 +200,26 @@ func TestBackIsEscapeOnYouTubeTV(t *testing.T) {
 	}
 }
 
+func TestEvalRunsInTopFrame(t *testing.T) {
+	f := &fake{url: "https://example.com/"}
+	p := NewPage(connect(t, f))
+	if err := p.Eval(ctx(t), "1+1"); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	last := f.calls[len(f.calls)-1]
+	if last.Method != "Runtime.evaluate" || last.SessionID != "s1" {
+		t.Fatalf("got %s@%s", last.Method, last.SessionID)
+	}
+	var params struct {
+		Expression string `json:"expression"`
+	}
+	if err := json.Unmarshal(last.Params, &params); err != nil || params.Expression != "1+1" {
+		t.Errorf("params %s", last.Params)
+	}
+}
+
 func TestClosedBrowser(t *testing.T) {
 	toR, toW := io.Pipe()
 	fromR, fromW := io.Pipe()
@@ -213,6 +249,88 @@ func TestIsYouTubeTV(t *testing.T) {
 	} {
 		if IsYouTubeTV(u) != want {
 			t.Errorf("%s: %v", u, !want)
+		}
+	}
+}
+
+func TestRuntimeEventsDoNotStarveTargetEvents(t *testing.T) {
+	toR, toW := io.Pipe()
+	fromR, fromW := io.Pipe()
+	c := New(fromR, toW)
+	t.Cleanup(func() {
+		c.Close()
+		toR.Close()
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer fromW.Close()
+		writeEv := func(method string) {
+			b, _ := json.Marshal(message{Method: method, Params: json.RawMessage(`{}`)})
+			_, _ = fromW.Write(append(b, 0))
+		}
+		// Flood console, context, and binding events before the consumer drains Events().
+		for range 120 {
+			writeEv("Runtime.consoleAPICalled")
+			writeEv("Runtime.executionContextCreated")
+			writeEv("Runtime.exceptionThrown")
+		}
+		for range 100 {
+			writeEv("Runtime.bindingCalled")
+		}
+		writeEv("Target.targetInfoChanged")
+	}()
+
+	<-done
+	gotTarget := false
+	bindingCount := 0
+	for ev := range c.Events() {
+		switch ev.Method {
+		case "Target.targetInfoChanged":
+			gotTarget = true
+		case "Runtime.bindingCalled":
+			bindingCount++
+		case "Runtime.consoleAPICalled", "Runtime.executionContextCreated", "Runtime.exceptionThrown":
+			t.Fatalf("unexpected noisy runtime event delivered: %s", ev.Method)
+		}
+	}
+	if !gotTarget {
+		t.Fatal("Target.targetInfoChanged was starved by Runtime events")
+	}
+	if bindingCount == 0 || bindingCount > 32 {
+		t.Fatalf("bindingCount = %d, want 1..32", bindingCount)
+	}
+}
+
+func TestEvalBoolAndBindings(t *testing.T) {
+	f := &fake{url: "https://www.youtube.com/tv#/watch?v=x"}
+	p := NewPage(connect(t, f))
+
+	v, err := p.EvalBool(ctx(t), "true")
+	if err != nil || !v {
+		t.Fatalf("EvalBool(true) = %v, %v", v, err)
+	}
+	v, err = p.EvalBool(ctx(t), "false")
+	if err != nil || v {
+		t.Fatalf("EvalBool(false) = %v, %v", v, err)
+	}
+	if _, err := p.EvalBool(ctx(t), "throw"); err == nil {
+		t.Fatal("EvalBool(throw) succeeded, want error")
+	}
+
+	if err := p.AddBinding(ctx(t), "__testBind"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.RemoveBinding(ctx(t), "__testBind"); err != nil {
+		t.Fatal(err)
+	}
+	methods := f.methods()
+	wantTail := []string{"Runtime.enable@s1", "Runtime.addBinding@s1", "Runtime.removeBinding@s1", "Runtime.disable@s1"}
+	gotTail := methods[len(methods)-len(wantTail):]
+	for i := range wantTail {
+		if gotTail[i] != wantTail[i] {
+			t.Fatalf("binding calls = %v, want tail %v", methods, wantTail)
 		}
 	}
 }

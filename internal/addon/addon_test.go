@@ -90,12 +90,14 @@ func (p *fakePanel) counts() (int, int) {
 	return p.takes, p.release
 }
 
-// browser is a fake Chromium on the control pipe: it keeps the page's address and the keys and touches
-// it was sent.
+// browser is a fake Chromium on the control pipe: it keeps the page's address, the keys and
+// touches it was sent, and any expressions evaluated in the page.
 type browser struct {
 	mu     sync.Mutex
 	url    string
 	inputs []string
+	evals  []string
+	evalCh chan string
 }
 
 func (b *browser) serve(r io.Reader, w io.WriteCloser) {
@@ -128,6 +130,16 @@ func (b *browser) serve(r io.Reader, w io.WriteCloser) {
 			var p struct{ Type, Key string }
 			json.Unmarshal(m.Params, &p)
 			b.inputs = append(b.inputs, p.Type+p.Key)
+		case "Runtime.evaluate":
+			var p struct{ Expression string }
+			json.Unmarshal(m.Params, &p)
+			b.evals = append(b.evals, p.Expression)
+			if b.evalCh != nil {
+				select {
+				case b.evalCh <- p.Expression:
+				default:
+				}
+			}
 		}
 		b.mu.Unlock()
 		out, _ := json.Marshal(map[string]any{"id": m.ID, "result": json.RawMessage(result)})
@@ -143,6 +155,23 @@ func (b *browser) state() (string, []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.url, append([]string(nil), b.inputs...)
+}
+
+func (b *browser) evalList() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.evals...)
+}
+
+// waitEvals waits for at least n evaluations (the strip is drawn in the background) and returns them.
+func (b *browser) waitEvals(t *testing.T, n int) []string {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if e := b.evalList(); len(e) >= n {
+			return e
+		}
+	}
+	return b.evalList()
 }
 
 type harness struct {
@@ -320,6 +349,10 @@ func TestLeftEdgeSwipeIsBack(t *testing.T) {
 	touch("down", 5, 300)
 	touch("move", 40, 305)
 	touch("up", 120, 310)
+	// A swipe starting in the wider EdgeZone (24..48 px): also Back.
+	touch("down", 40, 300)
+	touch("move", 90, 305)
+	touch("up", 130, 310)
 	// A tap at the edge: the page gets it as a tap.
 	touch("down", 10, 200)
 	touch("up", 12, 201)
@@ -327,7 +360,7 @@ func TestLeftEdgeSwipeIsBack(t *testing.T) {
 	touch("down", 3, 100)
 	touch("up", 80, 400)
 	_, in := h.browser.state()
-	want := []string{"rawKeyDownEscape", "keyUpEscape", "touchStart", "touchEnd"}
+	want := []string{"rawKeyDownEscape", "keyUpEscape", "rawKeyDownEscape", "keyUpEscape", "touchStart", "touchEnd"}
 	if len(in) != len(want) {
 		t.Fatalf("got %v, want %v", in, want)
 	}
@@ -404,5 +437,320 @@ func TestSwipeJumpIsCapped(t *testing.T) {
 	}
 	if _, in := h.browser.state(); len(in) != 2*maxKeys {
 		t.Errorf("got %d inputs %v, want %d", len(in), in, 2*maxKeys)
+	}
+}
+
+func isStripShow(expr string) bool {
+	return strings.Contains(expr, stripElementID) && strings.HasSuffix(expr, "(true);")
+}
+
+func isStripHide(expr string) bool {
+	return strings.Contains(expr, stripElementID) && strings.HasSuffix(expr, "(false);")
+}
+
+// First tap while the strip is hidden shows the strip and still reaches the page (even if it lands
+// inside a button's rect). Once visible, taps on Back, Home, and Play/Pause act without reaching
+// the page, and a drag starting on a strip button is dropped rather than becoming an edge swipe or
+// YouTube TV arrow keys.
+func TestControlStripHiddenTapAndButtons(t *testing.T) {
+	h := newHarness(t)
+	h.svc.Command(tctx(t), CmdYouTube, nil)
+	h.waitStart(t)
+	touch := func(phase string, x, y int) {
+		t.Helper()
+		if err := h.svc.App.Touch(tctx(t), PanelTouch{Phase: phase, X: x, Y: y}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// While hidden, a tap inside Home's rect (88..160, 8..64) shows the strip and goes to the page.
+	touch("down", 120, 30)
+	touch("up", 122, 32)
+	evals := h.browser.waitEvals(t, 1)
+	if len(evals) != 1 || !isStripShow(evals[0]) {
+		t.Fatalf("expected strip show eval on first touch, got %d evals", len(evals))
+	}
+	_, in := h.browser.state()
+	if fmt.Sprint(in) != "[touchStart touchEnd]" {
+		t.Fatalf("tap while hidden should reach page, got %v", in)
+	}
+
+	// Now visible: tap on Back (8..80, 8..64) sends Escape on YouTube TV; the page gets no touch.
+	touch("down", 40, 30)
+	touch("up", 45, 32)
+	_, in = h.browser.state()
+	want := []string{"touchStart", "touchEnd", "rawKeyDownEscape", "keyUpEscape"}
+	if fmt.Sprint(in) != fmt.Sprint(want) {
+		t.Fatalf("after Back tap: got %v, want %v", in, want)
+	}
+
+	// Drag starting on Back (which overlaps EdgeZone) beyond TapSlop: dropped, not Back or edge swipe.
+	touch("down", 20, 30)
+	touch("move", 90, 30)
+	touch("up", 150, 30)
+	// Drag starting on Play/Pause beyond TapSlop on YouTube TV: dropped, not arrow keys or play/pause.
+	touch("down", 200, 30)
+	touch("move", 200, 150)
+	touch("up", 200, 220)
+	_, in = h.browser.state()
+	if fmt.Sprint(in) != fmt.Sprint(want) {
+		t.Fatalf("drags on strip buttons should be dropped, got %v", in)
+	}
+
+	// Tap on Play/Pause (168..240, 8..64) evaluates the video toggle script and sends no page touch.
+	beforeEvals := len(h.browser.evalList())
+	touch("down", 200, 30)
+	touch("up", 205, 35)
+	evals = h.browser.evalList()
+	plays := 0
+	for _, e := range evals[beforeEvals:] {
+		if e == stripPlayPauseJS {
+			plays++
+		} else if !isStripShow(e) && !isStripHide(e) {
+			t.Fatalf("unexpected eval after Play/Pause: %q", e)
+		}
+	}
+	if plays != 1 {
+		t.Fatalf("expected one Play/Pause eval, got %v", evals[beforeEvals:])
+	}
+	_, in = h.browser.state()
+	if fmt.Sprint(in) != fmt.Sprint(want) {
+		t.Fatalf("Play/Pause should not send touches to page, got %v", in)
+	}
+
+	// Navigate away from the start URL, then tap Home (88..160, 8..64): returns to session's start URL.
+	if err := h.svc.App.Show(tctx(t), YouTubeURL+"#/watch?v=abc"); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := h.browser.state(); u != YouTubeURL+"#/watch?v=abc" {
+		t.Fatalf("navigated to %q", u)
+	}
+	touch("down", 120, 30)
+	touch("up", 120, 30)
+	u, in := h.browser.state()
+	if u != YouTubeURL {
+		t.Errorf("Home navigated to %q, want %q", u, YouTubeURL)
+	}
+	if fmt.Sprint(in) != fmt.Sprint(want) {
+		t.Fatalf("Home should not send touches to page, got %v", in)
+	}
+}
+
+// Home returns to whatever URL the current browser run was opened with, not only YouTube.
+func TestControlStripHomeUsesSessionStartURL(t *testing.T) {
+	h := newHarness(t)
+	start := "https://example.com/start"
+	h.svc.Command(tctx(t), CmdOpen, map[string]any{"url": start})
+	h.waitStart(t)
+	if err := h.svc.App.Show(tctx(t), "https://example.com/other"); err != nil {
+		t.Fatal(err)
+	}
+	// Show the strip with a non-strip tap, then tap Home.
+	for _, tc := range []PanelTouch{
+		{Phase: "down", X: 400, Y: 300}, {Phase: "up", X: 400, Y: 300},
+		{Phase: "down", X: 120, Y: 30}, {Phase: "up", X: 120, Y: 30},
+	} {
+		if err := h.svc.App.Touch(tctx(t), tc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u, _ := h.browser.state(); u != start {
+		t.Errorf("Home navigated to %q, want %q", u, start)
+	}
+}
+
+// The control strip hides automatically after StripHideAfter with no touches; once hidden, a tap on
+// its area goes back to the page.
+func TestControlStripHidesAfterTimeout(t *testing.T) {
+	orig := StripHideAfter
+	StripHideAfter = 25 * time.Millisecond
+	t.Cleanup(func() { StripHideAfter = orig })
+
+	h := newHarness(t)
+	h.browser.evalCh = make(chan string, 16)
+	h.svc.Command(tctx(t), CmdOpen, map[string]any{"url": "https://example.com/"})
+	h.waitStart(t)
+
+	if err := h.svc.App.Touch(tctx(t), PanelTouch{Phase: "down", X: 400, Y: 300}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.App.Touch(tctx(t), PanelTouch{Phase: "up", X: 400, Y: 300}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for the auto-hide evaluation.
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case expr := <-h.browser.evalCh:
+			if isStripHide(expr) {
+				goto hidden
+			}
+		case <-deadline:
+			t.Fatal("control strip did not hide after StripHideAfter")
+		}
+	}
+hidden:
+	// Strip is hidden again: tapping inside Back's rect now goes to the page (and re-shows strip).
+	_, before := h.browser.state()
+	if err := h.svc.App.Touch(tctx(t), PanelTouch{Phase: "down", X: 60, Y: 30}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.App.Touch(tctx(t), PanelTouch{Phase: "up", X: 60, Y: 30}); err != nil {
+		t.Fatal(err)
+	}
+	_, after := h.browser.state()
+	if got := fmt.Sprint(after[len(before):]); got != "[touchStart touchEnd]" {
+		t.Errorf("tap after hide got %s, want [touchStart touchEnd]", got)
+	}
+}
+
+// Close hides the strip right away and cancels its pending auto-hide timer.
+func TestControlStripCloseCancelsTimer(t *testing.T) {
+	orig := StripHideAfter
+	StripHideAfter = 300 * time.Millisecond
+	t.Cleanup(func() { StripHideAfter = orig })
+
+	h := newHarness(t)
+	h.svc.Command(tctx(t), CmdOpen, map[string]any{"url": "https://example.com/"})
+	h.waitStart(t)
+
+	if err := h.svc.App.Touch(tctx(t), PanelTouch{Phase: "down", X: 400, Y: 300}); err != nil {
+		t.Fatal(err)
+	}
+	h.browser.waitEvals(t, 1) // the show, drawn in the background, lands before the hide timer is armed
+	if err := h.svc.App.Touch(tctx(t), PanelTouch{Phase: "up", X: 400, Y: 300}); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.App.mu.Lock()
+	timerArmed := h.svc.App.stripTimer != nil
+	h.svc.App.mu.Unlock()
+	if !timerArmed {
+		t.Fatal("expected hide timer to be armed after touch up")
+	}
+
+	h.svc.App.Close()
+
+	h.svc.App.mu.Lock()
+	timerAfter := h.svc.App.stripTimer
+	visAfter := h.svc.App.stripVisible
+	h.svc.App.mu.Unlock()
+	if timerAfter != nil || visAfter {
+		t.Errorf("after Close: timer=%v visible=%v", timerAfter, visAfter)
+	}
+	// No fade on Close: the page goes with the browser.
+	evalsAtClose := h.browser.evalList()
+	for _, e := range evalsAtClose {
+		if isStripHide(e) {
+			t.Fatalf("Close faded the strip in a page that is going away")
+		}
+	}
+
+	// Wait past StripHideAfter and confirm no timer callback fires after Close.
+	time.Sleep(2 * StripHideAfter)
+	if len(h.browser.evalList()) != len(evalsAtClose) {
+		t.Errorf("timer fired after Close: evals grew from %d to %d", len(evalsAtClose), len(h.browser.evalList()))
+	}
+}
+
+// On a video, a strip Back that leaves YouTube still on the video (its first Back closes the player
+// controls) is followed by a second Back; the fake page never navigates on Escape, so it gets two.
+func TestControlStripBackOnVideoSendsSecondBack(t *testing.T) {
+	old := StripBackAgainAfter
+	StripBackAgainAfter = 20 * time.Millisecond
+	defer func() { StripBackAgainAfter = old }()
+	h := newHarness(t)
+	h.svc.Command(tctx(t), CmdYouTube, nil)
+	h.waitStart(t)
+	if err := h.svc.App.Show(tctx(t), YouTubeURL+"#/watch?v=abc"); err != nil {
+		t.Fatal(err)
+	}
+	touch := func(phase string, x, y int) {
+		t.Helper()
+		if err := h.svc.App.Touch(tctx(t), PanelTouch{Phase: phase, X: x, Y: y}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	touch("down", 300, 300) // away from the strip: brings it up
+	touch("up", 300, 300)
+	h.browser.waitEvals(t, 1)
+	touch("down", 40, 30) // Back
+	touch("up", 45, 32)
+	escapes := func() int {
+		_, in := h.browser.state()
+		n := 0
+		for _, k := range in {
+			if k == "rawKeyDownEscape" {
+				n++
+			}
+		}
+		return n
+	}
+	for i := 0; i < 100 && escapes() < 2; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := escapes(); n != 2 {
+		t.Fatalf("Back on a video sent %d Escapes, want 2", n)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if n := escapes(); n != 2 {
+		t.Fatalf("a third Back followed: %d", n)
+	}
+}
+
+// The user's own second Back within the wait cancels the automatic one: two presses, two Backs.
+func TestControlStripOwnSecondBackCancelsAutomaticOne(t *testing.T) {
+	old := StripBackAgainAfter
+	StripBackAgainAfter = 80 * time.Millisecond
+	defer func() { StripBackAgainAfter = old }()
+	h := newHarness(t)
+	h.svc.Command(tctx(t), CmdYouTube, nil)
+	h.waitStart(t)
+	if err := h.svc.App.Show(tctx(t), YouTubeURL+"#/watch?v=abc"); err != nil {
+		t.Fatal(err)
+	}
+	touch := func(phase string, x, y int) {
+		t.Helper()
+		if err := h.svc.App.Touch(tctx(t), PanelTouch{Phase: phase, X: x, Y: y}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	touch("down", 300, 300)
+	touch("up", 300, 300)
+	h.browser.waitEvals(t, 1)
+	touch("down", 40, 30)
+	touch("up", 45, 32)
+	touch("down", 40, 30) // the user's own second press, inside the wait
+	touch("up", 45, 32)
+	time.Sleep(300 * time.Millisecond)
+	_, in := h.browser.state()
+	n := 0
+	for _, k := range in {
+		if k == "rawKeyDownEscape" {
+			n++
+		}
+	}
+	// The fake page never leaves the video, so the second press's own follow-up still fires: 3.
+	// Without the cancel the first press's follow-up would add a 4th.
+	if n != 3 {
+		t.Fatalf("got %d Escapes, want 3", n)
+	}
+}
+
+// A tap that ended hardware video went to echod, so the browser brings the strip up itself.
+func TestShowStripAfterTapDrawsStrip(t *testing.T) {
+	h := newHarness(t)
+	h.svc.Command(tctx(t), CmdYouTube, nil)
+	h.waitStart(t)
+	h.svc.App.showStripAfterTap()
+	evals := h.browser.waitEvals(t, 1)
+	if len(evals) < 1 || !isStripShow(evals[len(evals)-1]) {
+		t.Fatalf("expected a strip show, got %v", evals)
+	}
+	h.svc.App.mu.Lock()
+	visible, timer := h.svc.App.stripVisible, h.svc.App.stripTimer != nil
+	h.svc.App.mu.Unlock()
+	if !visible || !timer {
+		t.Fatalf("strip visible=%v hide timer=%v, want both", visible, timer)
 	}
 }

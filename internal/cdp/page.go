@@ -106,6 +106,45 @@ func (p *Page) Navigate(ctx context.Context, u string) error {
 	return nil
 }
 
+// Eval runs a JavaScript expression in the page's top frame, ignoring its value.
+func (p *Page) Eval(ctx context.Context, expr string) error {
+	return p.call(ctx, "Runtime.evaluate", map[string]any{"expression": expr}, nil)
+}
+
+// EvalBool runs a JavaScript expression in the page's top frame and returns its boolean value.
+func (p *Page) EvalBool(ctx context.Context, expr string) (bool, error) {
+	var r struct {
+		Result struct {
+			Value any `json:"value"`
+		} `json:"result"`
+		ExceptionDetails any `json:"exceptionDetails"`
+	}
+	if err := p.call(ctx, "Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true}, &r); err != nil {
+		return false, err
+	}
+	if r.ExceptionDetails != nil {
+		return false, errors.New("cdp: script threw an exception")
+	}
+	b, _ := r.Result.Value.(bool)
+	return b, nil
+}
+
+// AddBinding exposes a CSP-immune JS callback name on the page; invocations arrive as
+// Runtime.bindingCalled events on the underlying Conn.
+func (p *Page) AddBinding(ctx context.Context, name string) error {
+	if err := p.call(ctx, "Runtime.enable", nil, nil); err != nil {
+		return err
+	}
+	return p.call(ctx, "Runtime.addBinding", map[string]any{"name": name}, nil)
+}
+
+// RemoveBinding removes a previously registered JS callback and disables the Runtime domain so
+// pages that no longer need the binding do not keep it or stream Runtime events.
+func (p *Page) RemoveBinding(ctx context.Context, name string) error {
+	_ = p.call(ctx, "Runtime.removeBinding", map[string]any{"name": name}, nil)
+	return p.call(ctx, "Runtime.disable", nil, nil)
+}
+
 // Back goes one step back: in YouTube's TV app, its own Back (the Escape key, as a TV remote's
 // Back reaches it); on any other page, the browser's history.
 func (p *Page) Back(ctx context.Context) error {
@@ -116,7 +155,7 @@ func (p *Page) Back(ctx context.Context) error {
 	if IsYouTubeTV(t.URL) {
 		return p.Key(ctx, "Escape", 27)
 	}
-	return p.call(ctx, "Runtime.evaluate", map[string]any{"expression": "history.back()"}, nil)
+	return p.Eval(ctx, "history.back()")
 }
 
 // Key presses and lets go of one key, as a keyboard or a TV remote would. A key that went down is

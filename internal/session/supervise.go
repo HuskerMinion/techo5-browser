@@ -124,23 +124,7 @@ func (s *Supervisor) Run(ctx context.Context, p Plan) error {
 			return err
 		}
 		if err := s.waitReady(ctx, p.Main, pr); err == nil {
-			for _, a := range p.After {
-				// The display's socket is there before its outputs are: a step that talks to them
-				// (wlr-randr) is tried again for a few seconds.
-				var err error
-				for try := 0; try < 10 && ctx.Err() == nil; try++ {
-					if err = runOnce(ctx, a); err == nil {
-						break
-					}
-					select {
-					case <-ctx.Done():
-					case <-time.After(500 * time.Millisecond):
-					}
-				}
-				if err != nil {
-					s.Log.Error("browser: a setup step failed", "step", a.Name, "err", err)
-				}
-			}
+			s.runAfter(ctx, p.After)
 		}
 		select {
 		case <-ctx.Done():
@@ -163,6 +147,26 @@ func (s *Supervisor) Run(ctx context.Context, p Plan) error {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(s.RestartWait):
+		}
+	}
+}
+
+// runAfter runs the After steps. The display's socket is there before its outputs are: a step that
+// talks to them (wlr-randr) is tried again for a few seconds.
+func (s *Supervisor) runAfter(ctx context.Context, after []Proc) {
+	for _, a := range after {
+		var err error
+		for try := 0; try < 10 && ctx.Err() == nil; try++ {
+			if err = runOnce(ctx, a); err == nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+		if err != nil {
+			s.Log.Error("browser: a setup step failed", "step", a.Name, "err", err)
 		}
 	}
 }

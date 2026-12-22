@@ -1,6 +1,6 @@
 {
   "id": "techo5-browser",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "command": [
     "techo5-browser"
   ],
@@ -17,7 +17,8 @@
     "settings",
     "entities",
     "screen",
-    "panel"
+    "panel",
+    "video.stream"
   ],
   "commands": [
     {

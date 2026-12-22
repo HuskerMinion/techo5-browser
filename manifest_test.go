@@ -60,10 +60,18 @@ func TestManifest(t *testing.T) {
 		has(addonapi.CapEntities) != (len(m.Entities) > 0) {
 		t.Error("commands, settings and entities each go with the capability of that name, and only with it")
 	}
-	for _, c := range []string{"commands", "settings", "entities", "screen", "panel"} {
+	for _, c := range []string{"commands", "settings", "entities", "screen", "panel", addonapi.CapVideoStream} {
 		if !slices.Contains(m.Capabilities, c) {
 			t.Errorf("capability %s missing", c)
 		}
+	}
+	// video.stream runs by suspending the DRM panel lease via seat.sock, so panel must be declared too;
+	// the catalog listing pairs it with addonapi.LevelVideoStream1 ("videostream1") in requires.
+	if has(addonapi.CapVideoStream) && !has(addonapi.CapPanel) {
+		t.Errorf("capability %s requires %s", addonapi.CapVideoStream, addonapi.CapPanel)
+	}
+	if addonapi.LevelVideoStream1 != "videostream1" {
+		t.Errorf("unexpected videostream level %q", addonapi.LevelVideoStream1)
 	}
 	for _, c := range m.Capabilities {
 		if !slices.Contains(addonapi.Capabilities, c) {
