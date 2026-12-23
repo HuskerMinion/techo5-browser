@@ -10,7 +10,7 @@ import (
 )
 
 func TestLeaseDisplay(t *testing.T) {
-	drm := display.Info{Kind: display.DRM, Device: "/dev/dri/card0", Connector: "DSI-1", Width: 800, Height: 1280, Rotation: 270}
+	drm := display.Info{Kind: display.DRM, Device: "/dev/dri/card0", Connector: "DSI-1", Width: 800, Height: 1280, Rotation: 270, Driver: "msm_dpu"}
 	fb := display.Info{Kind: display.FBDev, Device: "/dev/fb0", Width: 480, Height: 480}
 	thinkSmart := addon.Lease{Kind: "drm", Device: "/dev/dri/card1", Connector: "DSI-1", RenderNode: "/dev/dri/renderD128", Width: 800, Height: 1280, Rotation: 90}
 
@@ -22,9 +22,9 @@ func TestLeaseDisplay(t *testing.T) {
 		want     display.Info
 	}{
 		{"the lease wins", thinkSmart, drm, display.Auto,
-			display.Info{Kind: display.DRM, Device: "/dev/dri/card1", Connector: "DSI-1", Width: 800, Height: 1280, Rotation: 90}},
+			display.Info{Kind: display.DRM, Device: "/dev/dri/card1", Connector: "DSI-1", Width: 800, Height: 1280, Rotation: 90, Driver: "msm_dpu"}},
 		{"-rotate overrides the lease", thinkSmart, drm, 180,
-			display.Info{Kind: display.DRM, Device: "/dev/dri/card1", Connector: "DSI-1", Width: 800, Height: 1280, Rotation: 180}},
+			display.Info{Kind: display.DRM, Device: "/dev/dri/card1", Connector: "DSI-1", Width: 800, Height: 1280, Rotation: 180, Driver: "msm_dpu"}},
 		{"framebuffer, no connector", addon.Lease{Kind: "fbdev", Device: "/dev/fb0", Connector: "x", Width: 480, Height: 480}, fb, display.Auto, fb},
 		{"no display in the lease (bench)", addon.Lease{AudioSocket: "/s"}, drm, display.Auto, drm},
 		{"another kind", addon.Lease{Kind: "fbdev", Device: "/dev/fb0", Width: 800, Height: 1280, Rotation: 90}, drm, display.Auto, drm},

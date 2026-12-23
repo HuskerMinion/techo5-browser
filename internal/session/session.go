@@ -284,6 +284,9 @@ func (c Config) ChromiumArgs() []string {
 	if c.Display.Kind == display.FBDev {
 		args = append(args, "--window-position=0,0", fmt.Sprintf("--window-size=%d,%d", vw, vh))
 	}
+	if c.Display.SoftwareOnly() {
+		args = append(args, "--disable-gpu")
+	}
 	if ua := c.userAgent(); ua != "" {
 		args = append(args, "--user-agent="+ua)
 	}

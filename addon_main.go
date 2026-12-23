@@ -182,6 +182,7 @@ func leaseDisplay(l addon.Lease, detected display.Info, rotate int) display.Info
 	info := display.Info{Kind: kind, Device: l.Device, Width: l.Width, Height: l.Height, Rotation: l.Rotation}
 	if kind == display.DRM {
 		info.Connector = l.Connector
+		info.Driver = detected.Driver // the lease does not say; it is the same board
 	}
 	if rotate != display.Auto {
 		info.Rotation = rotate

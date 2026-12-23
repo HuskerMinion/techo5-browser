@@ -32,6 +32,7 @@ type Info struct {
 	Rotation  int    // 0, 90, 180 or 270 degrees
 	Connector string // DRM only, as wlr-randr names it: "DSI-1"
 	Device    string // /dev/dri/cardN or /dev/fbN
+	Driver    string // DRM only, the display's kernel driver: "msm_dpu", or "" if sysfs does not say
 }
 
 // Visible returns the size as the user sees it, after rotation.
@@ -41,6 +42,13 @@ func (i Info) Visible() (w, h int) {
 	}
 	return i.Width, i.Height
 }
+
+// SoftwareOnly reports whether Chromium must draw without the GPU. On Qualcomm's display drivers (the
+// ThinkSmart View, Adreno 506) Mesa 26.1.6's freedreno never comes back from laying out some pages'
+// tiles in the GPU's own memory (calc_nbins, freedreno_gmem.c): the GPU process spins until Chromium
+// kills it after 30 s, again and again, and the page stays white (techo5-browser#2, seen on a unit
+// 2026-12-23). FD_MESA_DEBUG=sysmem avoids that, but leaves parts of the page out.
+func (i Info) SoftwareOnly() bool { return i.Kind == DRM && strings.HasPrefix(i.Driver, "msm") }
 
 // DefaultRotation turns a portrait panel in a landscape Show to landscape: an 800x1280 panel turns
 // 270 on DRM (the Show 8 2nd gen, athena); on a framebuffer, the 800x1280 (Show 8 1st gen, crown)
@@ -102,9 +110,20 @@ func detectDRM(sysRoot, devRoot string) (Info, error) {
 		if _, err := os.Stat(dev); err != nil {
 			continue
 		}
-		return Info{Kind: DRM, Width: w, Height: h, Connector: conn, Device: dev}, nil
+		driver := cardDriver(filepath.Join(sysRoot, "class", "drm", cardName, "device", "uevent"))
+		return Info{Kind: DRM, Width: w, Height: h, Connector: conn, Device: dev, Driver: driver}, nil
 	}
 	return Info{}, errors.New("no connected DRM connector with a mode")
+}
+
+// cardDriver is the DRIVER line of a card's device uevent, or "".
+func cardDriver(uevent string) string {
+	for line := range strings.Lines(readTrim(uevent)) {
+		if d, ok := strings.CutPrefix(strings.TrimSpace(line), "DRIVER="); ok {
+			return d
+		}
+	}
+	return ""
 }
 
 func detectFB(sysRoot, devRoot string) (Info, error) {

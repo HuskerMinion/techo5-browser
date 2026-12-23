@@ -35,6 +35,37 @@ func TestDRM(t *testing.T) {
 	}
 }
 
+// The driver is the connected card's own, and only Qualcomm's has Chromium draw without the GPU.
+func TestDRMDriver(t *testing.T) {
+	for _, c := range []struct {
+		uevent   string
+		driver   string
+		software bool
+	}{
+		{"DRIVER=msm_dpu\nOF_NAME=display-controller\n", "msm_dpu", true}, // ThinkSmart View
+		{"DRIVER=mediatek-drm\nMODALIAS=platform:mediatek-drm\n", "mediatek-drm", false},
+		{"OF_NAME=display-controller\n", "", false},
+		{"", "", false},
+	} {
+		sys, dev := t.TempDir(), t.TempDir()
+		put(t, dev, "dri/card0", "")
+		put(t, dev, "dri/card1", "")
+		put(t, sys, "class/drm/card0/device/uevent", "DRIVER=panfrost\n") // the GPU's card, no connector
+		put(t, sys, "class/drm/card1-DSI-1/status", "connected\n")
+		put(t, sys, "class/drm/card1-DSI-1/modes", "800x1280\n")
+		if c.uevent != "" {
+			put(t, sys, "class/drm/card1/device/uevent", c.uevent)
+		}
+		i, err := Detect(sys, dev, Auto)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i.Driver != c.driver || i.SoftwareOnly() != c.software {
+			t.Errorf("uevent %q: driver %q, software only %v", c.uevent, i.Driver, i.SoftwareOnly())
+		}
+	}
+}
+
 func TestDRMLandscapeDefaultsToZero(t *testing.T) {
 	sys, dev := t.TempDir(), t.TempDir()
 	put(t, dev, "dri/card1", "")

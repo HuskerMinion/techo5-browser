@@ -36,6 +36,17 @@ func TestEnvGolden(t *testing.T) {
 	}
 }
 
+// The ThinkSmart View's Chromium draws without the GPU (techo5-browser#2); no other display's does.
+func TestNoGPUOnQualcomm(t *testing.T) {
+	for driver, want := range map[string]bool{"msm_dpu": true, "mediatek-drm": false, "": false} {
+		c := drmCfg()
+		c.Display.Driver = driver
+		if got := slices.Contains(c.ChromiumArgs(), "--disable-gpu"); got != want {
+			t.Errorf("driver %q: --disable-gpu is %v, want %v", driver, got, want)
+		}
+	}
+}
+
 func TestDRMPlan(t *testing.T) {
 	p, err := Build(drmCfg())
 	if err != nil {
